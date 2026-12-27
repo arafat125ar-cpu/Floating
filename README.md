@@ -6,7 +6,8 @@ A lightweight personal floating browser for Android, built in native Kotlin with
 - **Stage 2:** Notes with preview + full-note copy, Translate, URL visit box on Floating Home, Download/Upload, in-window text select/copy/paste toolbar across Browser/Notes/Translate, app theme (Dark / Light / System) synced with page appearance, wide-range text resize with configurable step, unlimited Notes, full settings (bookmarks, homepage, languages, theme, clear cache), polish.
 - **Build 13 additions:** whole-page zoom (text + buttons + images + layout) in Browser and Translate, overlay chrome / Notes / Translate controls scaling with Aa, Browser fullscreen-webview button with three overlay controls (close, minimize, exit fullscreen), colored close (red) / minimize (yellow), icon-only Browser/Notes/Translate mode buttons, and guidance for Android's system overlay notification.
 - **Build 14 fixes:** working Auto ON/OFF with clear recalculation and wider clickable mode-icon tabs up to the Aa button.
-- **Build 15 fixes:** resize-target mode button (**T+U / Text / UI**) moved into the `Aa` panel with A− / A+ / Auto / Reset; switching mode now only changes *what* is scaled and never changes the zoom value; YouTube/video playback kept smooth during window resize (resize applies on release while playing, zoom changes are deferred, plus a light auto-resume guard).
+- **Build 15 fixes:** resize-target mode button (**T+U / Text / UI**) moved into the `Aa` panel with A− / A+ / Auto / Reset, text and UI zoom stored separately so switching mode never changes either value.
+- **Build 16 fixes:** repaired the Build 15 huge default text/UI bug (wrong T+U page-zoom multiplier) and added a one-time safe zoom reset; live window resize is restored (no lag). YouTube window-resize playback is still an open issue.
 
 ## Download / install
 
@@ -84,7 +85,7 @@ Media is paused (JS pauses `<video>/<audio>`, then `WebView.onPause()` + `pauseT
 - switching from Browser to Notes or Translate (Translate audio also pauses when leaving Translate or minimizing/screen-off),
 - the screen turns off (`ACTION_SCREEN_OFF`).
 It resumes when returning to Browser/Translate in the visible window with the screen on.
-**YouTube/video playback fix:** while media is playing in the Browser tab, window resize is applied only when the drag ends (not on every move), YouTube/text-zoom updates are deferred until playback pauses, and a light auto-resume guard retries playback if YouTube pauses itself right after a resize. A real user pause is not overridden.
+**YouTube/video playback:** still an open issue. YouTube can pause itself when the floating WebView is resized; other sites are unaffected. Reloading the YouTube page is the current workaround.
 
 ### RAM / cache
 - All open tabs keep a WebView while floating window is ON (as requested). More open tabs means more RAM use, so close unneeded tabs to free memory.

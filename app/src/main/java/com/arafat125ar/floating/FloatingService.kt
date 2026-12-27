@@ -120,7 +120,6 @@ class FloatingService : Service() {
     private var lastStatusError: String? = null
     private var appliedDark: Boolean = true
     private var lastChromeScaleFactor: Float = -1f
-    private var resizeMediaPlaying = false
 
     private var displayManager: DisplayManager? = null
     private var displayListener: DisplayManager.DisplayListener? = null
@@ -148,6 +147,7 @@ class FloatingService : Service() {
         appliedDark = SettingsStore.effectiveDark(this)
         Palette.applyTheme(appliedDark)
         SettingsStore.ensureUiZoomInitialized(this)
+        SettingsStore.migrateZoomDefaults(this)
         windowManager = getSystemService(WindowManager::class.java)
         geometry = OverlayGeometry(this)
         screenOn = getSystemService(PowerManager::class.java).isInteractive
@@ -615,10 +615,6 @@ class FloatingService : Service() {
                     startW = params.width
                     startH = params.height
                     dragging = false
-                    // Assume media is playing until the check says otherwise, so a fast drag
-                    // can never apply a live WebView resize to a playing video.
-                    resizeMediaPlaying = true
-                    browser?.isActiveMediaPlaying { playing -> resizeMediaPlaying = playing }
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -633,11 +629,7 @@ class FloatingService : Service() {
                             .coerceIn(minW, (sw - params.x).coerceAtLeast(minW))
                         params.height = (startH + dy).toInt()
                             .coerceIn(minH, (sh - params.y).coerceAtLeast(minH))
-                        // Live window resizes can stop a playing video (especially YouTube).
-                        // While media is playing, only the final size is applied on release.
-                        if (!resizeMediaPlaying) {
-                            applyResizeLayout(params)
-                        }
+                        applyResizeLayout(params)
                     }
                     true
                 }

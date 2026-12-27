@@ -67,7 +67,7 @@ object WebZoom {
         val targetTextZoom = if (!useCssZoom) {
             textZoom
         } else {
-            (10000.0 * textZoom / uiZoom).roundToInt().coerceIn(1, 1000)
+            (100.0 * textZoom / uiZoom).roundToInt().coerceIn(1, 1000)
         }
         val scale = if (useCssZoom) uiZoom / 100.0 else 1.0
         val scaleText = String.format(Locale.US, "%.4f", scale)

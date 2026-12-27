@@ -42,6 +42,7 @@ object SettingsStore {
     private const val KEY_AUTO_TEXT_ZOOM = "auto_text_zoom"
     private const val KEY_RESIZE_MODE = "resize_mode"
     private const val KEY_HOME_MIGRATED = "home_migrated_v2"
+    private const val KEY_ZOOM_SAFE_MIGRATED = "zoom_safe_v3"
     private const val OLD_DEFAULT_HOME = "https://www.youtube.com/"
 
     // Empty homepage means the built-in floating bookmark homepage.
@@ -76,6 +77,19 @@ object SettingsStore {
         val edit = p.edit().putBoolean(KEY_HOME_MIGRATED, true)
         if (p.getString(KEY_HOME, null) == OLD_DEFAULT_HOME) edit.remove(KEY_HOME)
         edit.apply()
+    }
+
+    /** One-time repair for the Build 15 huge-text bug; later changes are preserved again. */
+    fun migrateZoomDefaults(context: Context) {
+        val p = prefs(context)
+        if (p.getBoolean(KEY_ZOOM_SAFE_MIGRATED, false)) return
+        p.edit()
+            .putBoolean(KEY_ZOOM_SAFE_MIGRATED, true)
+            .putInt(KEY_TEXT_ZOOM_BASE, DEFAULT_TEXT_ZOOM_BASE)
+            .putInt(KEY_UI_ZOOM_BASE, DEFAULT_TEXT_ZOOM_BASE)
+            .putBoolean(KEY_AUTO_TEXT_ZOOM, true)
+            .putString(KEY_RESIZE_MODE, ResizeMode.BOTH.key)
+            .apply()
     }
 
     fun homepage(context: Context): String {
