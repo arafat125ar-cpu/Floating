@@ -1,19 +1,20 @@
 package com.arafat125ar.floating
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.text.Editable
 import android.text.InputType
 import android.text.TextUtils
 import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
-import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 
-/** Notes tab: unlimited notes, title + body, debounced autosave, delete. No search or storage UI. */
+/** Notes tab: unlimited notes, list -> preview -> edit, copy full note, debounced autosave, delete. */
 class NotesController(
     private val service: FloatingService,
     private val container: FrameLayout
@@ -21,12 +22,17 @@ class NotesController(
     private val notes: MutableList<Note> = NotesStore.load(service)
     private var nextId: Long = (notes.maxOfOrNull { it.id } ?: 0L) + 1L
     private var editingId: Long? = null
+    private var previewId: Long? = null
     private var suppressWatcher = false
     private var savePending = false
     private var textZoomPercent = 100
 
     private var listScroll: ScrollView? = null
     private var listContainer: LinearLayout? = null
+    private var previewRoot: LinearLayout? = null
+    private var previewScroll: ScrollView? = null
+    private var previewTitleView: TextView? = null
+    private var previewBodyView: TextView? = null
     private var editorRoot: LinearLayout? = null
     private var titleInput: EditText? = null
     private var bodyInput: EditText? = null
@@ -41,7 +47,7 @@ class NotesController(
     }
 
     fun onShown() {
-        if (editingId == null) showList()
+        if (editingId == null && previewId == null) showList()
     }
 
     fun onHidden() {
@@ -49,29 +55,34 @@ class NotesController(
     }
 
     fun refreshTheme() {
-        rebuildKeepingEditor()
+        rebuildKeepingScreen()
     }
 
     fun applyTextZoom(zoomPercent: Int) {
-        val clamped = zoomPercent.coerceIn(50, 250)
+        val clamped = zoomPercent.coerceIn(
+            SettingsStore.EFFECTIVE_TEXT_ZOOM_MIN,
+            SettingsStore.EFFECTIVE_TEXT_ZOOM_MAX
+        )
         if (clamped == textZoomPercent) return
         textZoomPercent = clamped
-        rebuildKeepingEditor()
+        rebuildKeepingScreen()
     }
 
-    private fun rebuildKeepingEditor() {
+    private fun rebuildKeepingScreen() {
         flushPending()
-        val currentId = editingId
+        val currentEdit = editingId
+        val currentPreview = previewId
         rebuildUi()
-        val note = notes.firstOrNull { it.id == currentId }
-        if (note != null) {
-            openEditor(note)
-        } else {
-            showList()
+        val editNote = currentEdit?.let { id -> notes.firstOrNull { it.id == id } }
+        val previewNote = currentPreview?.let { id -> notes.firstOrNull { it.id == id } }
+        when {
+            editNote != null -> openEditor(editNote)
+            previewNote != null -> showPreview(previewNote)
+            else -> showList()
         }
     }
 
-    private fun scaledSp(base: Float): Float = (base * textZoomPercent / 100f).coerceAtLeast(6f)
+    private fun scaledSp(base: Float): Float = (base * textZoomPercent / 100f).coerceAtLeast(4f)
 
     private fun scaledPx(baseDp: Int): Int {
         val base = service.dp(baseDp)
@@ -83,6 +94,11 @@ class NotesController(
         service.mainHandler.removeCallbacks(saveRunnable)
         container.removeAllViews()
         listScroll = null
+        listContainer = null
+        previewRoot = null
+        previewScroll = null
+        previewTitleView = null
+        previewBodyView = null
         editorRoot = null
         titleInput = null
         bodyInput = null
@@ -145,6 +161,91 @@ class NotesController(
         )
         listScroll = scroll
         listContainer = list
+
+        // Preview mode: full title/body, selectable text, Copy whole note, separate Edit button.
+        val preview = LinearLayout(service).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
+        val previewHeader = LinearLayout(service).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, service.dp(8), 0, 0)
+        }
+        val previewBack = makeMiniButton("← List").apply {
+            setOnClickListener { showList() }
+        }
+        val previewCopy = makeMiniButton("Copy").apply {
+            setOnClickListener { copyPreviewNote() }
+        }
+        val previewEdit = makeMiniButton("Edit").apply {
+            setOnClickListener {
+                val id = previewId ?: return@setOnClickListener
+                val note = notes.firstOrNull { it.id == id } ?: return@setOnClickListener
+                openEditor(note)
+            }
+        }
+        previewHeader.addView(
+            previewBack,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, scaledPx(28))
+        )
+        previewHeader.addView(
+            View(service),
+            LinearLayout.LayoutParams(0, 1, 1f)
+        )
+        previewHeader.addView(
+            previewCopy,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                scaledPx(28)
+            ).apply { marginStart = service.dp(4) }
+        )
+        previewHeader.addView(
+            previewEdit,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                scaledPx(28)
+            ).apply { marginStart = service.dp(4) }
+        )
+        val previewTitle = service.makeText("", scaledSp(16f), Palette.TEXT, bold = true).apply {
+            setTextIsSelectable(true)
+            setPadding(service.dp(2), 0, service.dp(2), 0)
+        }
+        val previewBody = service.makeText("", scaledSp(13f), Palette.TEXT).apply {
+            setTextIsSelectable(true)
+            setLineSpacing(0f, 1.15f)
+            setPadding(service.dp(2), service.dp(4), service.dp(2), service.dp(8))
+        }
+        val previewBodyScroll = ScrollView(service).apply {
+            isFillViewport = true
+            clipToPadding = false
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+        }
+        previewBodyScroll.addView(
+            previewBody,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
+        preview.addView(previewHeader)
+        preview.addView(
+            previewTitle,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = service.dp(8) }
+        )
+        preview.addView(
+            previewBodyScroll,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply {
+                topMargin = service.dp(4)
+            }
+        )
+        previewRoot = preview
+        previewScroll = previewBodyScroll
+        previewTitleView = previewTitle
+        previewBodyView = previewBody
 
         val editor = LinearLayout(service).apply {
             orientation = LinearLayout.VERTICAL
@@ -233,6 +334,10 @@ class NotesController(
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
         )
         root.addView(
+            preview,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+        )
+        root.addView(
             editor,
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
         )
@@ -289,7 +394,7 @@ class NotesController(
                 setPadding(service.dp(10), service.dp(8), service.dp(10), service.dp(8))
                 isClickable = true
                 isFocusable = true
-                setOnClickListener { openEditor(note) }
+                setOnClickListener { showPreview(note) }
             }
             val title = service.makeText(
                 note.title.ifBlank { "Untitled" },
@@ -324,14 +429,33 @@ class NotesController(
 
     private fun showList() {
         editingId = null
+        previewId = null
         listScroll?.visibility = View.VISIBLE
+        previewRoot?.visibility = View.GONE
         editorRoot?.visibility = View.GONE
         renderList()
     }
 
+    private fun showPreview(note: Note) {
+        editingId = null
+        previewId = note.id
+        listScroll?.visibility = View.GONE
+        editorRoot?.visibility = View.GONE
+        previewRoot?.visibility = View.VISIBLE
+        val title = note.title
+        previewTitleView?.text = title.ifBlank { "Untitled" }
+        previewTitleView?.setTextColor(if (title.isBlank()) Palette.MUTED else Palette.TEXT)
+        val body = note.body
+        previewBodyView?.text = body.ifBlank { "(empty note)" }
+        previewBodyView?.setTextColor(if (body.isBlank()) Palette.MUTED else Palette.TEXT)
+        previewScroll?.scrollTo(0, 0)
+    }
+
     private fun openEditor(note: Note) {
         editingId = note.id
+        previewId = null
         listScroll?.visibility = View.GONE
+        previewRoot?.visibility = View.GONE
         editorRoot?.visibility = View.VISIBLE
         suppressWatcher = true
         titleInput?.setText(note.title)
@@ -347,6 +471,30 @@ class NotesController(
         flushPending()
         openEditor(note)
         titleInput?.requestFocus()
+    }
+
+    private fun copyPreviewNote() {
+        val id = previewId ?: return
+        val note = notes.firstOrNull { it.id == id } ?: return
+        val title = note.title.trim()
+        val body = note.body
+        val text = when {
+            title.isNotEmpty() && body.isNotBlank() -> "$title\n\n$body"
+            title.isNotEmpty() -> title
+            else -> body
+        }
+        if (text.isBlank()) {
+            service.showToast("Note khali")
+            return
+        }
+        try {
+            val clipboard = service.getSystemService(ClipboardManager::class.java)
+            clipboard.setPrimaryClip(ClipData.newPlainText("Floating note", text))
+            service.showToast("Puro note copy hoyeche")
+        } catch (t: Throwable) {
+            CrashLogger.log(service, "NotesController.copyPreviewNote", t)
+            service.showToast("Note copy kora jayni")
+        }
     }
 
     private fun updateCurrentNote() {

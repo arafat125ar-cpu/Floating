@@ -80,7 +80,10 @@ class TranslateController(
     }
 
     fun applyTextZoom(zoomPercent: Int) {
-        val clamped = zoomPercent.coerceIn(50, 250)
+        val clamped = zoomPercent.coerceIn(
+            SettingsStore.EFFECTIVE_TEXT_ZOOM_MIN,
+            SettingsStore.EFFECTIVE_TEXT_ZOOM_MAX
+        )
         textZoom = clamped
         val wv = webView ?: return
         try {

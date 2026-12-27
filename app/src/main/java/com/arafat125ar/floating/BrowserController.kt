@@ -56,10 +56,10 @@ class BrowserController(
         private const val REFERENCE_WIDTH_DP = 380f
         private const val AUTO_ZOOM_MIN = 0.88
         private const val AUTO_ZOOM_MAX = 1.12
-        private const val MIN_ZOOM = 75
-        private const val MAX_ZOOM = 180
-        private const val BASE_ZOOM_MIN = 80
-        private const val BASE_ZOOM_MAX = 160
+        private const val MIN_ZOOM = 20
+        private const val MAX_ZOOM = 500
+        private const val BASE_ZOOM_MIN = 30
+        private const val BASE_ZOOM_MAX = 300
         private const val DESKTOP_UA =
             "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
         private const val PAUSE_MEDIA_JS =

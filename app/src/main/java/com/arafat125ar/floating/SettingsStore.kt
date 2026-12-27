@@ -16,6 +16,7 @@ object SettingsStore {
     private const val KEY_THEME = "theme"
     private const val KEY_NOTIFY_ASKED = "notify_asked"
     private const val KEY_TEXT_ZOOM_BASE = "text_zoom_base"
+    private const val KEY_TEXT_ZOOM_STEP = "text_zoom_step"
     private const val KEY_AUTO_TEXT_ZOOM = "auto_text_zoom"
     private const val KEY_HOME_MIGRATED = "home_migrated_v2"
     private const val OLD_DEFAULT_HOME = "https://www.youtube.com/"
@@ -23,6 +24,13 @@ object SettingsStore {
     // Empty homepage means the built-in floating bookmark homepage.
     const val DEFAULT_HOMEPAGE = ""
     const val DEFAULT_TEXT_ZOOM_BASE = 100
+    const val DEFAULT_TEXT_ZOOM_STEP = 5
+    const val TEXT_ZOOM_MIN = 30
+    const val TEXT_ZOOM_MAX = 300
+    const val EFFECTIVE_TEXT_ZOOM_MIN = 20
+    const val EFFECTIVE_TEXT_ZOOM_MAX = 500
+    const val TEXT_ZOOM_STEP_MIN = 1
+    const val TEXT_ZOOM_STEP_MAX = 50
     const val DEFAULT_SOURCE_LANG = "auto"
     const val DEFAULT_TARGET_LANG = "bn"
     const val THEME_SYSTEM = "system"
@@ -58,10 +66,23 @@ object SettingsStore {
     }
 
     fun textZoomBase(context: Context): Int =
-        prefs(context).getInt(KEY_TEXT_ZOOM_BASE, DEFAULT_TEXT_ZOOM_BASE).coerceIn(80, 160)
+        prefs(context).getInt(KEY_TEXT_ZOOM_BASE, DEFAULT_TEXT_ZOOM_BASE)
+            .coerceIn(TEXT_ZOOM_MIN, TEXT_ZOOM_MAX)
 
-    fun setTextZoomBase(context: Context, zoom: Int) {
-        prefs(context).edit().putInt(KEY_TEXT_ZOOM_BASE, zoom.coerceIn(80, 160)).apply()
+    fun setTextZoomBase(context: Context, zoom: Int): Int {
+        val clamped = zoom.coerceIn(TEXT_ZOOM_MIN, TEXT_ZOOM_MAX)
+        prefs(context).edit().putInt(KEY_TEXT_ZOOM_BASE, clamped).apply()
+        return clamped
+    }
+
+    fun textZoomStep(context: Context): Int =
+        prefs(context).getInt(KEY_TEXT_ZOOM_STEP, DEFAULT_TEXT_ZOOM_STEP)
+            .coerceIn(TEXT_ZOOM_STEP_MIN, TEXT_ZOOM_STEP_MAX)
+
+    fun setTextZoomStep(context: Context, step: Int): Int {
+        val clamped = step.coerceIn(TEXT_ZOOM_STEP_MIN, TEXT_ZOOM_STEP_MAX)
+        prefs(context).edit().putInt(KEY_TEXT_ZOOM_STEP, clamped).apply()
+        return clamped
     }
 
     fun autoTextZoom(context: Context): Boolean =

@@ -956,7 +956,7 @@ class FloatingService : Service() {
         panelButtons.clear()
         toolbarButtons.clear()
 
-        val root = FrameLayout(this)
+        val root = ActionModeHost(this)
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = roundedBg(Palette.OVERLAY, 16f, Palette.STROKE, 1f)
@@ -1043,11 +1043,15 @@ class FloatingService : Service() {
         }
         panel.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(28))
         textPanel = panel
-        val minusBtn = makePanelButton("A−").apply { setOnClickListener { adjustTextZoom(-10) } }
+        val minusBtn = makePanelButton("A−").apply {
+            setOnClickListener { adjustTextZoom(-SettingsStore.textZoomStep(this@FloatingService)) }
+        }
         textZoomLabel = makeText("100%", 10.5f, Palette.MUTED, bold = true).apply {
             gravity = Gravity.CENTER
         }
-        val plusBtn = makePanelButton("A+").apply { setOnClickListener { adjustTextZoom(10) } }
+        val plusBtn = makePanelButton("A+").apply {
+            setOnClickListener { adjustTextZoom(SettingsStore.textZoomStep(this@FloatingService)) }
+        }
         val autoBtn = makePanelButton("Auto ON").apply { setOnClickListener { toggleAutoTextZoom() } }
         autoTextButton = autoBtn
         val resetBtn = makePanelButton("Reset").apply { setOnClickListener { resetTextZoom() } }

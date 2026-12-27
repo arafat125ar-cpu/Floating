@@ -53,6 +53,7 @@ class MainActivity : Activity() {
     private lateinit var crashInfo: TextView
     private lateinit var sourceSpinner: Spinner
     private lateinit var targetSpinner: Spinner
+    private lateinit var zoomStepInput: EditText
     private var suppressLanguageEvents = false
     private var appliedDark = true
     private var receiverRegistered = false
@@ -297,6 +298,54 @@ class MainActivity : Activity() {
             )
         }
         addSpaced(appearanceCard, themeRow, 10)
+        addSpaced(
+            appearanceCard,
+            makeText(
+                "Text size step (Aa panel er A− / A+ step, default 5%)",
+                12f,
+                Palette.MUTED,
+                bold = true
+            ),
+            16
+        )
+        val stepRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        zoomStepInput = EditText(this).apply {
+            hint = "5"
+            setText(SettingsStore.textZoomStep(this@MainActivity).toString())
+            setTextColor(Palette.TEXT)
+            setHintTextColor(Palette.MUTED)
+            textSize = 14f
+            setSingleLine(true)
+            inputType = InputType.TYPE_CLASS_NUMBER
+            background = roundedBg(Palette.SURFACE_2, 10f, Palette.STROKE, 1f)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        stepRow.addView(
+            zoomStepInput,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        val saveStepBtn = secondaryButton("Save step").apply {
+            setOnClickListener { saveTextZoomStep() }
+        }
+        stepRow.addView(
+            saveStepBtn,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { setMargins(dp(8), 0, 0, 0) }
+        )
+        addSpaced(appearanceCard, stepRow, 8)
+        appearanceCard.addView(
+            makeText(
+                "Step 1–50% er moddhe jekono value hote pare. Text size ekhon onek niche (base 30% porjonto) " +
+                    "ba onek upore (base 300% porjonto) neya jabe; Auto ON thakle window width onujayi ±12% scale hoy.",
+                11f,
+                Palette.MUTED
+            ).apply { setLineSpacing(0f, 1.15f) }
+        )
 
         // Translate languages card.
         val langCard = card()
@@ -404,7 +453,8 @@ class MainActivity : Activity() {
             makeText(
                 "Floating window ON thakle shob tab er WebView load thake — tab switch korle destroy/reload hoy na. " +
                     "Beshi tab khula rakhle beshi RAM lagbe, tai darkar na hole tab bondho korun. " +
-                    "Text size Browser, Translate ar Notes — shob jaygay Aa panel theke control korun; Auto ON thakle window width onujayi ±12% er bhitore controlled vabe scale hoy. " +
+                    "Text size Browser, Translate ar Notes — shob jaygay Aa panel theke control korun; A− / A+ step default 5% kintu App Settings theke change kora jay. Auto ON thakle window width onujayi ±12% er bhitore controlled vabe scale hoy. " +
+                    "Text er upor long-press korle select / Copy / Cut / Paste menu floating window er bhitore ashe. Notes list e tap korle preview khule, Edit button e tap korle editor; preview theke puro note Copy kora jay. " +
                     "Cache 80 MB er beshi hole auto-clear hoy, kintu cookie/login thake. Renderer crash hole tab auto-reload hoy.",
                 12f,
                 Palette.MUTED
@@ -690,6 +740,18 @@ class MainActivity : Activity() {
     // ---------------------------------------------------------------------------------------------
     // Homepage + bookmarks
     // ---------------------------------------------------------------------------------------------
+
+    private fun saveTextZoomStep() {
+        val raw = zoomStepInput.text?.toString()?.trim().orEmpty()
+        val parsed = raw.toIntOrNull()
+        if (parsed == null) {
+            toast("Step number din (1–50)")
+            return
+        }
+        val saved = SettingsStore.setTextZoomStep(this, parsed)
+        zoomStepInput.setText(saved.toString())
+        toast("Text size step: $saved%")
+    }
 
     private fun saveHomepage() {
         val raw = homeInput.text.toString().trim()
