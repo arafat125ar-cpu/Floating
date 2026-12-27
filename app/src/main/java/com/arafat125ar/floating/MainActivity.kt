@@ -356,7 +356,7 @@ class MainActivity : Activity() {
             makeText(
                 "Step 1–50% er moddhe jekono value hote pare. Text size onek niche (base 30% porjonto) " +
                     "ba onek upore (base 300% porjonto) neya jabe. Auto ON thakle window width onujayi zoom scale hoy (Auto OFF e fixed zoom); button-ta tap korlei ON/OFF sathe sathe apply hoy. " +
-                    "Resize handle (◢) er pashe T+U / Text / UI button diye 3-ta mode cycle korun: T+U = text + UI/button/image/layout ek sathe, Text = shudhu text, UI = shudhu UI/button/layout (page text same thake). " +
+                    "Aa panel er Aa label e T (text) ar U (UI) zoom alada dekhay. T+U / Text / UI button diye 3-ta mode cycle korun: T+U = text + UI/button/image/layout ek sathe, Text = shudhu text, UI = shudhu UI/button/layout (page text same thake). Mode switch korle T ar U dutor value same thake, shudhu kon jinish scale hobe seta badle. " +
                     "Floating window er top bar/toolbar/buttons T+U ba UI mode e scale hoy, kintu narrow window e clip na hoy tai chrome safe limit e thake.",
                 11f,
                 Palette.MUTED
@@ -469,7 +469,7 @@ class MainActivity : Activity() {
             makeText(
                 "Floating window ON thakle shob tab er WebView load thake — tab switch korle destroy/reload hoy na. " +
                     "Beshi tab khula rakhle beshi RAM lagbe, tai darkar na hole tab bondho korun. " +
-                    "Text size Browser, Translate ar Notes — shob jaygay Aa panel theke control korun; A− / A+ step default 5% kintu App Settings theke change kora jay. Auto ON/OFF button ekhon sathe sathe zoom recalculate kore (ON = window width onujayi scale, OFF = fixed). Resize handle er pasher mode button diye T+U (text + UI ek sathe) / Text (shudhu text) / UI (shudhu button/UI/layout) choose korun. Notes er text ar button/padding mode onujayi alada scale hoy. YouTube/video page e playback safe rakhar jonno text zoom fallback use hoy. " +
+                    "Text size Browser, Translate ar Notes — shob jaygay Aa panel theke control korun; A− / A+ step default 5% kintu App Settings theke change kora jay. Aa label e T = text zoom ar U = UI zoom alada thake. Auto ON/OFF button ekhon sathe sathe zoom recalculate kore (ON = window width onujayi scale, OFF = fixed). T+U (text + UI ek sathe) / Text (shudhu text) / UI (shudhu button/UI/layout) button diye scale target choose korun; mode switch e T/U value same thake. Notes er text ar button/padding mode onujayi alada scale hoy. YouTube/video playback smooth rakhte video cholakalin window resize drag sesh hole apply hoy, zoom change pause porjonto defer thake, ar YouTube nijei pause korle light auto-resume guard try kore. " +
                     "Browser toolbar er Full button diye tab/bar lukiye WebView ke puro floating window e fullscreen kora jay; tokhon upore sudhu close (laal), minimize (holud) ar Exit button thake. " +
                     "Mode switch e Browser / Notes / Translate icon-only (space bachate). Text er upor long-press korle select / Copy / Cut / Paste menu floating window er bhitore ashe. Notes list e tap korle preview khule, Edit button e tap korle editor; preview theke puro note Copy kora jay. " +
                     "Cache 80 MB er beshi hole auto-clear hoy, kintu cookie/login thake. Renderer crash hole tab auto-reload hoy.",

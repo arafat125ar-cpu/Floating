@@ -49,22 +49,27 @@ object WebAppearance {
 object WebZoom {
     fun apply(
         wv: WebView,
-        zoomPercent: Int,
-        mode: ResizeMode = SettingsStore.resizeMode(wv.context),
+        textZoomPercent: Int,
+        uiZoomPercent: Int,
         url: String? = wv.url
     ) {
-        val zoom = zoomPercent.coerceIn(
+        val textZoom = textZoomPercent.coerceIn(
             SettingsStore.EFFECTIVE_TEXT_ZOOM_MIN,
             SettingsStore.EFFECTIVE_TEXT_ZOOM_MAX
         )
-        val effectiveMode = if (isVideoHost(url)) ResizeMode.TEXT else mode
-        val useCssZoom = effectiveMode != ResizeMode.TEXT
-        val targetTextZoom = when (effectiveMode) {
-            ResizeMode.TEXT -> zoom
-            ResizeMode.BOTH -> 100
-            ResizeMode.UI -> (10000.0 / zoom).roundToInt().coerceIn(1, 1000)
+        val uiZoom = uiZoomPercent.coerceIn(
+            SettingsStore.EFFECTIVE_TEXT_ZOOM_MIN,
+            SettingsStore.EFFECTIVE_TEXT_ZOOM_MAX
+        )
+        // Video hosts: CSS zoom can disturb the player, so use native text zoom only.
+        val useCssZoom = !isVideoHost(url)
+        // CSS zoom scales UI/layout; the inverse native text zoom keeps text at textZoom.
+        val targetTextZoom = if (!useCssZoom) {
+            textZoom
+        } else {
+            (10000.0 * textZoom / uiZoom).roundToInt().coerceIn(1, 1000)
         }
-        val scale = if (useCssZoom) zoom / 100.0 else 1.0
+        val scale = if (useCssZoom) uiZoom / 100.0 else 1.0
         val scaleText = String.format(Locale.US, "%.4f", scale)
         val enableText = if (useCssZoom) "true" else "false"
         val js = "(function(){try{" +
@@ -108,7 +113,7 @@ object WebZoom {
         }
     }
 
-    private fun isVideoHost(url: String?): Boolean {
+    fun isVideoHost(url: String?): Boolean {
         if (url.isNullOrBlank()) return false
         val host = try {
             Uri.parse(url).host?.lowercase(Locale.US) ?: return false

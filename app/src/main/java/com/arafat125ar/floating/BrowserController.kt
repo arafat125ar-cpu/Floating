@@ -64,6 +64,35 @@ class BrowserController(
             "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
         private const val PAUSE_MEDIA_JS =
             "(function(){try{document.querySelectorAll('video,audio').forEach(function(m){try{m.pause()}catch(e){}})}catch(e){}})()"
+        private const val MEDIA_PLAYING_JS =
+            "(function(){try{var vs=document.querySelectorAll('video,audio');for(var i=0;i<vs.length;i++){var v=vs[i];if(!v.paused&&!v.ended&&v.readyState>2)return true;}}catch(e){}return false;})()"
+        /**
+         * YouTube's web player can pause itself after the WebView surface is resized. A reload is
+         * the usual manual fix, but it loses the position. This guard notices "play started and
+         * then paused by itself" soon after a resize and quietly calls play() again, without
+         * fighting a real user pause (user pause normally arrives immediately after a tap).
+         */
+        private const val YOUTUBE_GUARD_JS =
+            "(function(){try{" +
+            "if(window.__floatingYtGuard)return;" +
+            "var G={lastUser:0,lastPlay:0,guardUntil:0,retry:0,timer:null};" +
+            "function now(){return Date.now();}" +
+            "function user(){G.lastUser=now();}" +
+            "['pointerdown','touchstart','mousedown','click','keydown'].forEach(function(e){document.addEventListener(e,user,true);});" +
+            "window.addEventListener('resize',function(){G.guardUntil=now()+15000;G.retry=0;var v=pick();if(v&&!v.paused&&!v.ended)G.lastPlay=now();},{passive:true});" +
+            "function pick(){var vs=document.querySelectorAll('video');for(var i=0;i<vs.length;i++){var v=vs[i];if(v&&v.currentTime>0.1)return v;}return null;}" +
+            "function shouldResume(v){" +
+            "if(!v||!v.paused||v.ended)return false;" +
+            "if(now()>G.guardUntil)return false;" +
+            "if(now()-G.lastPlay>1800)return false;" +
+            "if(now()-G.lastUser<260)return false;" +
+            "return true;" +
+            "}" +
+            "function attempt(){var v=pick();if(!shouldResume(v)||G.retry>=4)return;G.retry++;try{var p=v.play();if(p&&p.catch)p.catch(function(){});}catch(e){}clearTimeout(G.timer);G.timer=setTimeout(attempt,650);}" +
+            "document.addEventListener('play',function(e){if(e.target&&e.target.tagName==='VIDEO'){G.lastPlay=now();G.retry=0;}},true);" +
+            "document.addEventListener('pause',function(e){var v=e.target;if(!v||v.tagName!=='VIDEO')return;if(shouldResume(v)){clearTimeout(G.timer);G.timer=setTimeout(attempt,280);}},true);" +
+            "window.__floatingYtGuard=G;" +
+            "}catch(e){}})()"
     }
 
     private val tabs = ArrayList<Tab>()
@@ -80,7 +109,29 @@ class BrowserController(
     private var lastCacheCheckAt = 0L
     private var windowWidthPx = 0
     private var lastAppliedTextZoom = -1
+    private var lastAppliedUiZoom = -1
     private var appliedDark = Palette.isDark
+    private var pendingVideoZoom = false
+    private val videoZoomCheck = object : Runnable {
+        override fun run() {
+            if (destroyed || !pendingVideoZoom) return
+            val wv = activeWebView()
+            val url = wv?.url ?: activeTab?.url
+            if (wv == null || !WebZoom.isVideoHost(url)) {
+                pendingVideoZoom = false
+                return
+            }
+            wv.evaluateJavascript(MEDIA_PLAYING_JS) { result ->
+                if (destroyed || !pendingVideoZoom) return@evaluateJavascript
+                if (result == "true") {
+                    service.mainHandler.postDelayed(videoZoomCheck, 1500L)
+                } else {
+                    pendingVideoZoom = false
+                    applyTextZoomToAll(force = true)
+                }
+            }
+        }
+    }
 
     val tabList: List<Tab> get() = tabs
     val activeTabId: Long get() = activeId
@@ -278,15 +329,37 @@ class BrowserController(
 
     fun effectiveTextZoom(): Int {
         val width = if (windowWidthPx > 0) windowWidthPx else service.currentWindowWidthPx()
-        return computeTextZoom(width)
+        return computeZoom(SettingsStore.textZoomBase(service), width)
+    }
+
+    fun effectiveUiZoom(): Int {
+        val width = if (windowWidthPx > 0) windowWidthPx else service.currentWindowWidthPx()
+        return computeZoom(SettingsStore.uiZoomBase(service), width)
+    }
+
+    /** Value shown in the Aa label: the target(s) the A−/A+ buttons are currently editing. */
+    fun effectiveDisplayZoom(): Int {
+        return when (SettingsStore.resizeMode(service)) {
+            ResizeMode.TEXT -> effectiveTextZoom()
+            ResizeMode.UI -> effectiveUiZoom()
+            ResizeMode.BOTH -> effectiveTextZoom()
+        }
     }
 
     fun adjustTextZoom(deltaPercent: Int): Int {
-        val base = (SettingsStore.textZoomBase(service) + deltaPercent)
-            .coerceIn(BASE_ZOOM_MIN, BASE_ZOOM_MAX)
-        SettingsStore.setTextZoomBase(service, base)
+        val mode = SettingsStore.resizeMode(service)
+        if (mode.scalesText) {
+            val base = (SettingsStore.textZoomBase(service) + deltaPercent)
+                .coerceIn(BASE_ZOOM_MIN, BASE_ZOOM_MAX)
+            SettingsStore.setTextZoomBase(service, base)
+        }
+        if (mode.scalesUi) {
+            val base = (SettingsStore.uiZoomBase(service) + deltaPercent)
+                .coerceIn(BASE_ZOOM_MIN, BASE_ZOOM_MAX)
+            SettingsStore.setUiZoomBase(service, base)
+        }
         applyTextZoomToAll(force = true)
-        return effectiveTextZoom()
+        return effectiveDisplayZoom()
     }
 
     fun toggleAutoTextZoom(): Boolean {
@@ -298,16 +371,44 @@ class BrowserController(
         return next
     }
 
+    private fun injectYoutubeGuard(wv: WebView) {
+        try {
+            wv.evaluateJavascript(YOUTUBE_GUARD_JS, null)
+        } catch (t: Throwable) {
+            CrashLogger.log(service, "BrowserController.injectYoutubeGuard", t)
+        }
+    }
+
     /** Re-applies the current zoom after the resize mode (text/UI/both) changes. */
     fun applyZoomMode() {
         applyTextZoomToAll(force = true)
     }
 
+    /** True only while the active tab is a video host and actually has playing media. */
+    fun isActiveMediaPlaying(callback: (Boolean) -> Unit) {
+        val wv = activeWebView()
+        val url = wv?.url?.takeIf { it.isNotBlank() } ?: activeTab?.url
+        if (wv == null || !WebZoom.isVideoHost(url)) {
+            callback(false)
+            return
+        }
+        try {
+            injectYoutubeGuard(wv)
+            wv.evaluateJavascript(MEDIA_PLAYING_JS) { result ->
+                callback(result == "true")
+            }
+        } catch (t: Throwable) {
+            CrashLogger.log(service, "BrowserController.isActiveMediaPlaying", t)
+            callback(false)
+        }
+    }
+
     fun resetTextZoom(): Int {
         SettingsStore.setTextZoomBase(service, 100)
+        SettingsStore.setUiZoomBase(service, 100)
         SettingsStore.setAutoTextZoom(service, true)
         applyTextZoomToAll(force = true)
-        return effectiveTextZoom()
+        return effectiveDisplayZoom()
     }
 
     /**
@@ -429,6 +530,8 @@ class BrowserController(
 
     fun destroy() {
         destroyed = true
+        pendingVideoZoom = false
+        service.mainHandler.removeCallbacks(videoZoomCheck)
         UploadBridge.cancel()
         exitFullscreen()
         for (id in webViews.keys.toList()) destroyTabWebView(id)
@@ -483,7 +586,7 @@ class BrowserController(
             WebZoom.apply(
                 wv,
                 effectiveTextZoom(),
-                SettingsStore.resizeMode(service),
+                effectiveUiZoom(),
                 tab.url.takeIf { it.isNotBlank() } ?: wv.url
             )
         } catch (t: Throwable) {
@@ -607,8 +710,7 @@ class BrowserController(
             .replace("'", "&#39;")
     }
 
-    private fun computeTextZoom(widthPx: Int): Int {
-        val base = SettingsStore.textZoomBase(service)
+    private fun computeZoom(base: Int, widthPx: Int): Int {
         if (!SettingsStore.autoTextZoom(service)) return base
         val density = service.resources.displayMetrics.density.takeIf { it > 0f } ?: 1f
         val widthDp = (widthPx / density).coerceAtLeast(1f)
@@ -620,14 +722,32 @@ class BrowserController(
     }
 
     private fun applyTextZoomToAll(force: Boolean) {
-        val zoom = effectiveTextZoom()
-        if (!force && zoom == lastAppliedTextZoom) return
-        lastAppliedTextZoom = zoom
+        val textZoom = effectiveTextZoom()
+        val uiZoom = effectiveUiZoom()
+        if (!force && textZoom == lastAppliedTextZoom && uiZoom == lastAppliedUiZoom) return
+        lastAppliedTextZoom = textZoom
+        lastAppliedUiZoom = uiZoom
         val mode = SettingsStore.resizeMode(service)
         for ((id, wv) in webViews) {
             try {
                 val tabUrl = tabs.firstOrNull { it.id == id }?.url?.takeIf { it.isNotBlank() }
-                WebZoom.apply(wv, zoom, mode, wv.url?.takeIf { it.isNotBlank() } ?: tabUrl)
+                val url = wv.url?.takeIf { it.isNotBlank() } ?: tabUrl
+                if (WebZoom.isVideoHost(url)) {
+                    // Changing WebSettings.textZoom mid-playback can break YouTube's player
+                    // layout until a reload. While media is playing, remember the pending zoom
+                    // and apply it as soon as playback pauses/ends.
+                    wv.evaluateJavascript(MEDIA_PLAYING_JS) { result ->
+                        if (result == "true") {
+                            pendingVideoZoom = true
+                            service.mainHandler.removeCallbacks(videoZoomCheck)
+                            service.mainHandler.postDelayed(videoZoomCheck, 1500L)
+                        } else {
+                            WebZoom.apply(wv, textZoom, uiZoom, url)
+                        }
+                    }
+                } else {
+                    WebZoom.apply(wv, textZoom, uiZoom, url)
+                }
             } catch (t: Throwable) {
                 CrashLogger.log(service, "BrowserController.applyTextZoom", t)
             }
@@ -752,10 +872,13 @@ class BrowserController(
             override fun onPageCommitVisible(view: WebView?, url: String?) {
                 super.onPageCommitVisible(view, url)
                 if (view != null && webViews[tabId] === view) {
+                    if (WebZoom.isVideoHost(view.url ?: url)) {
+                        injectYoutubeGuard(view)
+                    }
                     WebZoom.apply(
                         view,
                         effectiveTextZoom(),
-                        SettingsStore.resizeMode(service),
+                        effectiveUiZoom(),
                         view.url ?: tabs.firstOrNull { it.id == tabId }?.url
                     )
                 }
@@ -765,10 +888,13 @@ class BrowserController(
                 super.onPageFinished(view, url)
                 if (webViews[tabId] !== view) return
                 if (view != null) {
+                    if (WebZoom.isVideoHost(view.url ?: url)) {
+                        injectYoutubeGuard(view)
+                    }
                     WebZoom.apply(
                         view,
                         effectiveTextZoom(),
-                        SettingsStore.resizeMode(service),
+                        effectiveUiZoom(),
                         view.url ?: tabs.firstOrNull { it.id == tabId }?.url
                     )
                 }

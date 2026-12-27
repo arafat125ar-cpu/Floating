@@ -120,6 +120,7 @@ class FloatingService : Service() {
     private var lastStatusError: String? = null
     private var appliedDark: Boolean = true
     private var lastChromeScaleFactor: Float = -1f
+    private var resizeMediaPlaying = false
 
     private var displayManager: DisplayManager? = null
     private var displayListener: DisplayManager.DisplayListener? = null
@@ -146,6 +147,7 @@ class FloatingService : Service() {
         CrashLogger.install(applicationContext)
         appliedDark = SettingsStore.effectiveDark(this)
         Palette.applyTheme(appliedDark)
+        SettingsStore.ensureUiZoomInitialized(this)
         windowManager = getSystemService(WindowManager::class.java)
         geometry = OverlayGeometry(this)
         screenOn = getSystemService(PowerManager::class.java).isInteractive
@@ -613,6 +615,10 @@ class FloatingService : Service() {
                     startW = params.width
                     startH = params.height
                     dragging = false
+                    // Assume media is playing until the check says otherwise, so a fast drag
+                    // can never apply a live WebView resize to a playing video.
+                    resizeMediaPlaying = true
+                    browser?.isActiveMediaPlaying { playing -> resizeMediaPlaying = playing }
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -627,18 +633,17 @@ class FloatingService : Service() {
                             .coerceIn(minW, (sw - params.x).coerceAtLeast(minW))
                         params.height = (startH + dy).toInt()
                             .coerceIn(minH, (sh - params.y).coerceAtLeast(minH))
-                        rootView?.let { root ->
-                            try {
-                                windowManager.updateViewLayout(root, params)
-                            } catch (_: Throwable) {
-                                // Ignore.
-                            }
+                        // Live window resizes can stop a playing video (especially YouTube).
+                        // While media is playing, only the final size is applied on release.
+                        if (!resizeMediaPlaying) {
+                            applyResizeLayout(params)
                         }
                     }
                     true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     if (dragging) {
+                        applyResizeLayout(params)
                         saveGeometryFromParams()
                         browser?.updateTextZoomForWidth(params.width)
                         refreshTextZoomUi()
@@ -646,6 +651,16 @@ class FloatingService : Service() {
                     true
                 }
                 else -> false
+            }
+        }
+    }
+
+    private fun applyResizeLayout(params: WindowManager.LayoutParams) {
+        rootView?.let { root ->
+            try {
+                windowManager.updateViewLayout(root, params)
+            } catch (_: Throwable) {
+                // Ignore.
             }
         }
     }
@@ -922,17 +937,6 @@ class FloatingService : Service() {
                 resize.layoutParams = lp
             }
         }
-        resizeModeButton?.let { modeBtn ->
-            modeBtn.textSize = ss(9.5f)
-            modeBtn.setPadding(sx(5), sx(2), sx(5), sx(2))
-            (modeBtn.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
-                lp.width = FrameLayout.LayoutParams.WRAP_CONTENT
-                lp.height = sx(22)
-                lp.rightMargin = sx(36)
-                lp.bottomMargin = sx(4)
-                modeBtn.layoutParams = lp
-            }
-        }
         fullscreenExit?.let { exit ->
             exit.textSize = ss(12f)
             exit.setPadding(sx(10), sx(6), sx(10), sx(6))
@@ -1028,14 +1032,16 @@ class FloatingService : Service() {
     private fun refreshTextZoomUi() {
         val controller = browser ?: return
         val mode = SettingsStore.resizeMode(this)
-        val zoom = controller.effectiveTextZoom()
-        // Chrome follows the zoom only in BOTH/UI modes; TEXT mode leaves buttons/layout alone.
+        val textZoom = controller.effectiveTextZoom()
+        val uiZoom = controller.effectiveUiZoom()
+        // Chrome always follows the stored UI zoom, so switching mode never changes its size.
         OverlayScale.updateForZoom(
-            if (mode.scalesUi) zoom else 100,
+            uiZoom,
             currentWindowWidthPx(),
             resources.displayMetrics.density
         )
-        textZoomLabel?.text = "${zoom}%"
+        // Keep both independent values visible so switching mode never looks like a value change.
+        textZoomLabel?.text = "T$textZoom U$uiZoom"
         val auto = SettingsStore.autoTextZoom(this)
         autoTextButton?.text = if (auto) "Auto ON" else "Auto OFF"
         autoTextButton?.background = roundedBg(
@@ -1043,8 +1049,8 @@ class FloatingService : Service() {
             6f
         )
         autoTextButton?.setTextColor(if (auto) Color.WHITE else Palette.OVERLAY_TEXT)
-        notes?.applyZoom(zoom, mode)
-        translate?.applyTextZoom(zoom)
+        notes?.applyZoom(textZoom, uiZoom, mode)
+        translate?.applyZoom(textZoom, uiZoom)
         refreshChromeMetrics()
         refreshResizeModeButton()
     }
@@ -1291,16 +1297,22 @@ class FloatingService : Service() {
         }
         val autoBtn = makePanelButton("Auto ON").apply { setOnClickListener { toggleAutoTextZoom() } }
         autoTextButton = autoBtn
+        val modeBtn = makePanelButton(SettingsStore.resizeMode(this).shortLabel).apply {
+            setOnClickListener { cycleResizeMode() }
+        }
+        resizeModeButton = modeBtn
         val resetBtn = makePanelButton("Reset").apply { setOnClickListener { resetTextZoom() } }
         panelButtons.add(minusBtn)
         panelButtons.add(plusBtn)
         panelButtons.add(autoBtn)
+        panelButtons.add(modeBtn)
         panelButtons.add(resetBtn)
-        panel.addView(minusBtn, LinearLayout.LayoutParams(0, dp(23), 0.9f).apply { setMargins(dp(1), 0, dp(1), 0) })
-        panel.addView(textZoomLabel, LinearLayout.LayoutParams(0, dp(23), 1.05f))
-        panel.addView(plusBtn, LinearLayout.LayoutParams(0, dp(23), 0.9f).apply { setMargins(dp(1), 0, dp(1), 0) })
-        panel.addView(autoBtn, LinearLayout.LayoutParams(0, dp(23), 1.75f).apply { setMargins(dp(1), 0, dp(1), 0) })
-        panel.addView(resetBtn, LinearLayout.LayoutParams(0, dp(23), 1.2f).apply { setMargins(dp(1), 0, dp(1), 0) })
+        panel.addView(minusBtn, LinearLayout.LayoutParams(0, dp(23), 0.75f).apply { setMargins(dp(1), 0, dp(1), 0) })
+        panel.addView(textZoomLabel, LinearLayout.LayoutParams(0, dp(23), 1.5f))
+        panel.addView(plusBtn, LinearLayout.LayoutParams(0, dp(23), 0.75f).apply { setMargins(dp(1), 0, dp(1), 0) })
+        panel.addView(autoBtn, LinearLayout.LayoutParams(0, dp(23), 1.45f).apply { setMargins(dp(1), 0, dp(1), 0) })
+        panel.addView(modeBtn, LinearLayout.LayoutParams(0, dp(23), 1.1f).apply { setMargins(dp(1), 0, dp(1), 0) })
+        panel.addView(resetBtn, LinearLayout.LayoutParams(0, dp(23), 0.95f).apply { setMargins(dp(1), 0, dp(1), 0) })
         card.addView(panel)
 
         // Browser toolbar.
@@ -1461,33 +1473,6 @@ class FloatingService : Service() {
             FrameLayout.LayoutParams(dp(28), dp(28), Gravity.BOTTOM or Gravity.END)
         )
         attachResize(resize)
-
-        // Resize-target mode button beside the resize handle: Text+UI / Text / UI.
-        val resizeModeBtn = makeText(
-            SettingsStore.resizeMode(this).shortLabel,
-            9.5f,
-            Palette.OVERLAY_TEXT,
-            bold = true
-        ).apply {
-            gravity = Gravity.CENTER
-            background = roundedBg(Palette.OVERLAY_CHIP, 6f, Palette.ACCENT, 1f)
-            setPadding(dp(5), dp(2), dp(5), dp(2))
-            isClickable = true
-            isFocusable = true
-            setOnClickListener { cycleResizeMode() }
-        }
-        resizeModeButton = resizeModeBtn
-        root.addView(
-            resizeModeBtn,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                dp(22),
-                Gravity.BOTTOM or Gravity.END
-            ).apply {
-                rightMargin = dp(36)
-                bottomMargin = dp(4)
-            }
-        )
 
         // Browser "webview fullscreen" overlay controls (only 3 buttons stay on top).
         val bfBar = LinearLayout(this).apply {
@@ -1739,7 +1724,6 @@ class FloatingService : Service() {
         translateArea?.visibility = if (mode == Mode.TRANSLATE) View.VISIBLE else View.GONE
         topBarRow?.visibility = if (immersive) View.GONE else View.VISIBLE
         resizeHandleView?.visibility = if (immersive) View.GONE else View.VISIBLE
-        resizeModeButton?.visibility = if (immersive) View.GONE else View.VISIBLE
         toolbarRow?.visibility = if (browserMode && !browserFullscreenMode) View.VISIBLE else View.GONE
         browserFullscreenBar?.visibility = if (immersive) View.VISIBLE else View.GONE
         updateTabStripVisibility()

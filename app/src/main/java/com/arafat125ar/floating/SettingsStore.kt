@@ -37,6 +37,7 @@ object SettingsStore {
     private const val KEY_THEME = "theme"
     private const val KEY_NOTIFY_ASKED = "notify_asked"
     private const val KEY_TEXT_ZOOM_BASE = "text_zoom_base"
+    private const val KEY_UI_ZOOM_BASE = "ui_zoom_base"
     private const val KEY_TEXT_ZOOM_STEP = "text_zoom_step"
     private const val KEY_AUTO_TEXT_ZOOM = "auto_text_zoom"
     private const val KEY_RESIZE_MODE = "resize_mode"
@@ -94,6 +95,24 @@ object SettingsStore {
     fun setTextZoomBase(context: Context, zoom: Int): Int {
         val clamped = zoom.coerceIn(TEXT_ZOOM_MIN, TEXT_ZOOM_MAX)
         prefs(context).edit().putInt(KEY_TEXT_ZOOM_BASE, clamped).apply()
+        return clamped
+    }
+
+    /** Seeds the UI zoom once from the existing text zoom, then keeps both independent. */
+    fun ensureUiZoomInitialized(context: Context) {
+        val p = prefs(context)
+        if (!p.contains(KEY_UI_ZOOM_BASE)) {
+            p.edit().putInt(KEY_UI_ZOOM_BASE, textZoomBase(context)).apply()
+        }
+    }
+
+    fun uiZoomBase(context: Context): Int =
+        prefs(context).getInt(KEY_UI_ZOOM_BASE, DEFAULT_TEXT_ZOOM_BASE)
+            .coerceIn(TEXT_ZOOM_MIN, TEXT_ZOOM_MAX)
+
+    fun setUiZoomBase(context: Context, zoom: Int): Int {
+        val clamped = zoom.coerceIn(TEXT_ZOOM_MIN, TEXT_ZOOM_MAX)
+        prefs(context).edit().putInt(KEY_UI_ZOOM_BASE, clamped).apply()
         return clamped
     }
 

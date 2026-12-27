@@ -33,6 +33,7 @@ class TranslateController(
     private var lastUrl: String = ""
     private var active = false
     private var textZoom: Int = 100
+    private var uiZoom: Int = 100
     private var appliedDark: Boolean = Palette.isDark
 
     init {
@@ -79,18 +80,21 @@ class TranslateController(
         }
     }
 
-    fun applyTextZoom(zoomPercent: Int) {
-        val clamped = zoomPercent.coerceIn(
+    fun applyZoom(textZoomPercent: Int, uiZoomPercent: Int) {
+        textZoom = textZoomPercent.coerceIn(
             SettingsStore.EFFECTIVE_TEXT_ZOOM_MIN,
             SettingsStore.EFFECTIVE_TEXT_ZOOM_MAX
         )
-        textZoom = clamped
+        uiZoom = uiZoomPercent.coerceIn(
+            SettingsStore.EFFECTIVE_TEXT_ZOOM_MIN,
+            SettingsStore.EFFECTIVE_TEXT_ZOOM_MAX
+        )
         applyChromeMetrics()
         val wv = webView ?: return
         try {
-            WebZoom.apply(wv, clamped, SettingsStore.resizeMode(service), wv.url)
+            WebZoom.apply(wv, textZoom, uiZoom, wv.url)
         } catch (t: Throwable) {
-            CrashLogger.log(service, "TranslateController.applyTextZoom", t)
+            CrashLogger.log(service, "TranslateController.applyZoom", t)
         }
     }
 
@@ -140,7 +144,7 @@ class TranslateController(
             destroy()
             buildUi()
             refreshLanguageLabel()
-            applyTextZoom(textZoom)
+            applyZoom(textZoom, uiZoom)
             if (currentUrl.isNotBlank() && currentUrl != "about:blank") {
                 lastUrl = currentUrl
                 webView?.loadUrl(currentUrl)
@@ -278,14 +282,14 @@ class TranslateController(
             override fun onPageCommitVisible(view: WebView?, url: String?) {
                 super.onPageCommitVisible(view, url)
                 if (view != null) {
-                    WebZoom.apply(view, textZoom, SettingsStore.resizeMode(service), view.url ?: url)
+                    WebZoom.apply(view, textZoom, uiZoom, view.url ?: url)
                 }
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 if (view != null) {
-                    WebZoom.apply(view, textZoom, SettingsStore.resizeMode(service), view.url ?: url)
+                    WebZoom.apply(view, textZoom, uiZoom, view.url ?: url)
                 }
             }
         }

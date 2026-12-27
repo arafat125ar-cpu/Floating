@@ -26,6 +26,7 @@ class NotesController(
     private var suppressWatcher = false
     private var savePending = false
     private var textZoomPercent = 100
+    private var uiZoomPercent = 100
     private var zoomMode: ResizeMode = SettingsStore.resizeMode(service)
 
     private var listScroll: ScrollView? = null
@@ -59,17 +60,18 @@ class NotesController(
         rebuildKeepingScreen()
     }
 
-    fun applyTextZoom(zoomPercent: Int) {
-        applyZoom(zoomPercent, SettingsStore.resizeMode(service))
-    }
-
-    fun applyZoom(zoomPercent: Int, mode: ResizeMode) {
-        val clamped = zoomPercent.coerceIn(
+    fun applyZoom(textZoomPercent: Int, uiZoomPercent: Int, mode: ResizeMode) {
+        val text = textZoomPercent.coerceIn(
             SettingsStore.EFFECTIVE_TEXT_ZOOM_MIN,
             SettingsStore.EFFECTIVE_TEXT_ZOOM_MAX
         )
-        if (clamped == textZoomPercent && mode == zoomMode) return
-        textZoomPercent = clamped
+        val ui = uiZoomPercent.coerceIn(
+            SettingsStore.EFFECTIVE_TEXT_ZOOM_MIN,
+            SettingsStore.EFFECTIVE_TEXT_ZOOM_MAX
+        )
+        if (text == this.textZoomPercent && ui == this.uiZoomPercent && mode == zoomMode) return
+        this.textZoomPercent = text
+        this.uiZoomPercent = ui
         zoomMode = mode
         rebuildKeepingScreen()
     }
@@ -88,21 +90,18 @@ class NotesController(
         }
     }
 
-    private val zoomFactor: Float get() = textZoomPercent / 100f
-
-    /** Notes body/preview/list text: scales in BOTH and TEXT modes. */
+    /** Notes body/preview/list text: always follows the stored text zoom. */
     private fun contentSp(base: Float): Float =
-        (base * (if (zoomMode.scalesText) zoomFactor else 1f)).coerceAtLeast(4f)
+        (base * textZoomPercent / 100f).coerceAtLeast(4f)
 
-    /** Button/header labels: part of UI chrome, scales in BOTH and UI modes. */
+    /** Button/header labels: always follow the stored UI zoom. */
     private fun uiSp(base: Float): Float =
-        (base * (if (zoomMode.scalesUi) zoomFactor else 1f)).coerceAtLeast(4f)
+        (base * uiZoomPercent / 100f).coerceAtLeast(4f)
 
-    /** Layout spacing, buttons, cards and editor boxes: scales in BOTH and UI modes. */
+    /** Layout spacing, buttons, cards and editor boxes: always follow the stored UI zoom. */
     private fun scaledPx(baseDp: Int): Int {
         val density = service.resources.displayMetrics.density
-        val factor = if (zoomMode.scalesUi) zoomFactor else 1f
-        return (baseDp * density * factor + 0.5f).toInt().coerceAtLeast(1)
+        return (baseDp * density * uiZoomPercent / 100f + 0.5f).toInt().coerceAtLeast(1)
     }
 
     private fun dp(baseDp: Int): Int = scaledPx(baseDp)
