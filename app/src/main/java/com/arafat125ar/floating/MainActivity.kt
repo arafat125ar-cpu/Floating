@@ -59,7 +59,6 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         CrashLogger.install(applicationContext)
-        configureSystemBars()
 
         val root = FrameLayout(this).apply { setBackgroundColor(Palette.BG) }
         val scroll = ScrollView(this).apply {
@@ -86,6 +85,8 @@ class MainActivity : Activity() {
             )
         )
         setContentView(root)
+        // Must run after setContentView(): before the DecorView exists, PhoneWindow.getInsetsController() NPEs.
+        configureSystemBars()
 
         root.setOnApplyWindowInsetsListener { _, insets ->
             if (Build.VERSION.SDK_INT >= 30) {
@@ -115,17 +116,21 @@ class MainActivity : Activity() {
     }
 
     private fun configureSystemBars() {
-        window.statusBarColor = Palette.BG
-        window.navigationBarColor = Palette.BG
-        if (Build.VERSION.SDK_INT >= 30) {
-            window.insetsController?.setSystemBarsAppearance(
-                0,
-                WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
-                    WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-            )
-        } else {
-            @Suppress("DEPRECATION")
-            window.decorView.systemUiVisibility = 0
+        try {
+            window.statusBarColor = Palette.BG
+            window.navigationBarColor = Palette.BG
+            if (Build.VERSION.SDK_INT >= 30) {
+                window.decorView.windowInsetsController?.setSystemBarsAppearance(
+                    0,
+                    WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                        WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                window.decorView.systemUiVisibility = 0
+            }
+        } catch (t: Throwable) {
+            CrashLogger.log(this, "MainActivity.configureSystemBars", t)
         }
     }
 
