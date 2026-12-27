@@ -4,7 +4,6 @@ import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
-import android.os.Build
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
@@ -13,6 +12,7 @@ import android.webkit.DownloadListener
 import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -20,10 +20,12 @@ import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import java.io.File
 import java.util.Locale
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /**
- * Owns the single active WebView and tab metadata.
- * Only the active tab has a WebView; other tabs keep just URL/title/desktop state and are reloaded on switch.
+ * Owns every open tab's WebView. While the floating window is running, all tabs stay loaded;
+ * switching tabs only changes visibility and pauses media in the hidden tab (nothing is reloaded or destroyed).
  */
 class BrowserController(
     private val service: FloatingService,
@@ -31,32 +33,48 @@ class BrowserController(
     private val fullscreenContainer: FrameLayout,
     private val fullscreenExit: View,
     private val onTabsChanged: () -> Unit,
-    private val onToast: (String) -> Unit
+    private val onToast: (String) -> Unit,
+    private val onStatusChanged: (tabId: Long, loading: Boolean, error: String?) -> Unit
 ) {
     data class Tab(
         val id: Long,
         var url: String,
         var title: String,
-        var desktop: Boolean = false
+        var desktop: Boolean = false,
+        var home: Boolean = false
     )
 
     companion object {
         private const val MAX_TABS = 8
         private const val CACHE_LIMIT_BYTES = 80L * 1024L * 1024L
+        private const val HOME_BASE_URL = "https://floating.home.local/"
+        private const val REFERENCE_WIDTH_DP = 380f
+        private const val AUTO_ZOOM_MIN = 0.88
+        private const val AUTO_ZOOM_MAX = 1.12
+        private const val MIN_ZOOM = 75
+        private const val MAX_ZOOM = 180
+        private const val BASE_ZOOM_MIN = 80
+        private const val BASE_ZOOM_MAX = 160
         private const val DESKTOP_UA =
             "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        private const val PAUSE_MEDIA_JS =
+            "(function(){try{document.querySelectorAll('video,audio').forEach(function(m){try{m.pause()}catch(e){}})}catch(e){}})()"
     }
 
     private val tabs = ArrayList<Tab>()
+    private val webViews = LinkedHashMap<Long, WebView>()
+    private val tabLoading = HashMap<Long, Boolean>()
+    private val tabErrors = HashMap<Long, String>()
     private var nextId = 1L
     private var activeId = 0L
-    private var webView: WebView? = null
     private var originalMobileUa: String? = null
     private var paused = false
     private var destroyed = false
     private var customView: View? = null
     private var customCallback: WebChromeClient.CustomViewCallback? = null
     private var lastCacheCheckAt = 0L
+    private var windowWidthPx = 0
+    private var lastAppliedTextZoom = -1
 
     val tabList: List<Tab> get() = tabs
     val activeTabId: Long get() = activeId
@@ -66,41 +84,65 @@ class BrowserController(
     val tabCount: Int get() = tabs.size
 
     fun start() {
+        if (destroyed) return
         if (tabs.isEmpty()) {
-            val tab = Tab(nextId++, SettingsStore.homepage(service), "New tab")
+            val tab = newTabModel()
             tabs.add(tab)
             activeId = tab.id
         }
-        loadActive()
+        windowWidthPx = service.currentWindowWidthPx()
+        val tab = activeTab ?: return
+        val wv = ensureWebView(tab)
+        wv.visibility = View.VISIBLE
+        if (!paused) resumeTab(wv)
+        loadTab(tab, wv)
         notifyTabs()
+        notifyStatus(tab.id)
     }
 
     fun newTab() {
         if (destroyed) return
-        preserveActiveState()
+        preserveActiveMeta()
         exitFullscreen()
-        destroyWebView()
         if (tabs.size >= MAX_TABS) {
-            val removable = tabs.indexOfFirst { it.id != activeId }
-            if (removable >= 0) tabs.removeAt(removable)
+            val victim = tabs.firstOrNull { it.id != activeId } ?: return
+            destroyTabWebView(victim.id)
+            tabs.remove(victim)
+            tabLoading.remove(victim.id)
+            tabErrors.remove(victim.id)
+            onToast("Max $MAX_TABS tab — purano tab bondho kora holo")
         }
-        val tab = Tab(nextId++, SettingsStore.homepage(service), "New tab")
+        val oldId = activeId
+        val tab = newTabModel()
         tabs.add(tab)
         activeId = tab.id
-        loadActive()
+        val oldWv = webViews[oldId]
+        if (oldWv != null) {
+            oldWv.visibility = View.GONE
+            pauseTabMedia(oldWv)
+        }
+        val wv = ensureWebView(tab)
+        wv.visibility = View.VISIBLE
+        if (!paused) resumeTab(wv)
+        loadTab(tab, wv)
         notifyTabs()
+        notifyStatus(tab.id)
         onToast("New tab khola holo")
     }
 
     fun selectTab(id: Long) {
         if (destroyed || id == activeId) return
-        if (tabs.none { it.id == id }) return
-        preserveActiveState()
+        val tab = tabs.firstOrNull { it.id == id } ?: return
+        preserveActiveMeta()
         exitFullscreen()
-        destroyWebView()
-        activeId = id
-        loadActive()
+        switchActiveTab(id)
+        val wv = webViews[id]
+        if (wv == null) {
+            val created = ensureWebView(tab)
+            loadTab(tab, created)
+        }
         notifyTabs()
+        notifyStatus(id)
     }
 
     fun closeTab(id: Long) {
@@ -108,74 +150,160 @@ class BrowserController(
         val index = tabs.indexOfFirst { it.id == id }
         if (index < 0) return
         val closingActive = id == activeId
-        if (closingActive) {
-            exitFullscreen()
-            destroyWebView()
-        }
+        if (closingActive) exitFullscreen()
+        destroyTabWebView(id)
+        tabLoading.remove(id)
+        tabErrors.remove(id)
         tabs.removeAt(index)
+
         if (tabs.isEmpty()) {
-            val tab = Tab(nextId++, SettingsStore.homepage(service), "New tab")
+            val tab = newTabModel()
             tabs.add(tab)
             activeId = tab.id
-            loadActive()
-        } else if (closingActive) {
-            activeId = tabs[index.coerceAtMost(tabs.size - 1)].id
-            loadActive()
+            val wv = ensureWebView(tab)
+            wv.visibility = View.VISIBLE
+            if (!paused) resumeTab(wv)
+            loadTab(tab, wv)
+            notifyTabs()
+            notifyStatus(tab.id)
+            return
+        }
+
+        if (closingActive) {
+            val next = tabs[index.coerceAtMost(tabs.size - 1)]
+            activeId = next.id
+            val existing = webViews[next.id]
+            if (existing != null) {
+                existing.visibility = View.VISIBLE
+                if (!paused) resumeTab(existing)
+            } else {
+                val wv = ensureWebView(next)
+                loadTab(next, wv)
+            }
+            notifyStatus(next.id)
         }
         notifyTabs()
     }
 
     fun goBack() {
-        val wv = webView
+        val wv = activeWebView()
         if (wv != null && wv.canGoBack()) wv.goBack() else onToast("Pichone kono page nei")
     }
 
     fun goForward() {
-        val wv = webView
+        val wv = activeWebView()
         if (wv != null && wv.canGoForward()) wv.goForward() else onToast("Samne kono page nei")
     }
 
     fun reload() {
-        val wv = webView
-        if (wv != null) wv.reload() else loadActive()
+        val tab = activeTab
+        if (tab == null) {
+            start()
+            return
+        }
+        tabErrors.remove(tab.id)
+        tabLoading[tab.id] = true
+        notifyStatus(tab.id)
+        val wv = activeWebView()
+        if (wv == null) {
+            val created = ensureWebView(tab)
+            loadTab(tab, created)
+        } else if (tab.home) {
+            loadHome(wv)
+        } else {
+            wv.reload()
+        }
+    }
+
+    fun retryActive() {
+        val tab = activeTab ?: return
+        tabErrors.remove(tab.id)
+        reload()
     }
 
     fun goHome() {
         val tab = activeTab ?: return
         exitFullscreen()
-        tab.url = SettingsStore.homepage(service)
-        tab.title = "Home"
-        if (webView != null) webView?.loadUrl(tab.url) else loadActive()
+        val custom = SettingsStore.homepage(service).takeIf { it.isNotBlank() }
+        if (custom != null) {
+            tab.home = false
+            tab.url = custom
+            tab.title = SettingsStore.displayHost(custom)
+            tabErrors.remove(tab.id)
+            val wv = activeWebView() ?: ensureWebView(tab)
+            loadTab(tab, wv)
+        } else {
+            tab.home = true
+            tab.url = ""
+            tab.title = "Home"
+            tabErrors.remove(tab.id)
+            val wv = activeWebView() ?: ensureWebView(tab)
+            loadTab(tab, wv)
+        }
         notifyTabs()
     }
 
     fun toggleDesktop() {
         val tab = activeTab ?: return
         tab.desktop = !tab.desktop
-        webView?.let { applyUserAgent(it, tab) }
-        webView?.reload()
+        webViews[tab.id]?.let { applyUserAgent(it, tab) }
+        webViews[tab.id]?.reload()
         notifyTabs()
         onToast(if (tab.desktop) "Desktop mode ON" else "Desktop mode OFF")
     }
 
     fun openUrlInActiveTab(url: String) {
         val tab = activeTab ?: return
-        val wv = webView
+        tab.home = false
         tab.url = url
-        if (wv != null) wv.loadUrl(url) else loadActive()
+        tabErrors.remove(tab.id)
+        val wv = activeWebView()
+        if (wv != null) loadTab(tab, wv) else {
+            val created = ensureWebView(tab)
+            loadTab(tab, created)
+        }
+    }
+
+    fun onWindowResized(widthPx: Int) {
+        if (widthPx <= 0) return
+        windowWidthPx = widthPx
+        applyTextZoomToAll(force = false)
+    }
+
+    fun effectiveTextZoom(): Int {
+        val width = if (windowWidthPx > 0) windowWidthPx else service.currentWindowWidthPx()
+        return computeTextZoom(width)
+    }
+
+    fun adjustTextZoom(deltaPercent: Int): Int {
+        val base = (SettingsStore.textZoomBase(service) + deltaPercent)
+            .coerceIn(BASE_ZOOM_MIN, BASE_ZOOM_MAX)
+        SettingsStore.setTextZoomBase(service, base)
+        applyTextZoomToAll(force = true)
+        return effectiveTextZoom()
+    }
+
+    fun toggleAutoTextZoom(): Boolean {
+        val next = !SettingsStore.autoTextZoom(service)
+        SettingsStore.setAutoTextZoom(service, next)
+        applyTextZoomToAll(force = true)
+        return next
+    }
+
+    fun resetTextZoom(): Int {
+        SettingsStore.setTextZoomBase(service, 100)
+        SettingsStore.setAutoTextZoom(service, true)
+        applyTextZoomToAll(force = true)
+        return effectiveTextZoom()
     }
 
     fun pausePlayback() {
         if (paused) return
         paused = true
-        val wv = webView ?: return
+        val all = webViews.values.toList()
+        for (wv in all) pauseTabMedia(wv)
         try {
-            wv.evaluateJavascript(
-                "(function(){try{document.querySelectorAll('video,audio').forEach(function(m){try{m.pause()}catch(e){}})}catch(e){}})()",
-                null
-            )
-            wv.onPause()
-            wv.pauseTimers()
+            all.firstOrNull()?.pauseTimers()
         } catch (t: Throwable) {
             CrashLogger.log(service, "BrowserController.pausePlayback", t)
         }
@@ -184,18 +312,31 @@ class BrowserController(
     fun resumePlayback() {
         if (!paused) return
         paused = false
-        val wv = webView ?: return
+        val wv = activeWebView() ?: return
+        resumeTab(wv)
+    }
+
+    private fun pauseTabMedia(wv: WebView) {
+        try {
+            wv.evaluateJavascript(PAUSE_MEDIA_JS, null)
+            wv.onPause()
+        } catch (t: Throwable) {
+            CrashLogger.log(service, "BrowserController.pauseTabMedia", t)
+        }
+    }
+
+    private fun resumeTab(wv: WebView) {
         try {
             wv.resumeTimers()
             wv.onResume()
         } catch (t: Throwable) {
-            CrashLogger.log(service, "BrowserController.resumePlayback", t)
+            CrashLogger.log(service, "BrowserController.resumeTab", t)
         }
     }
 
     fun clearCache() {
         try {
-            webView?.clearCache(true)
+            (activeWebView() ?: webViews.values.firstOrNull())?.clearCache(true)
             CookieManager.getInstance().flush()
             lastCacheCheckAt = SystemClock.elapsedRealtime()
             onToast("Cache clear hoyeche — login/cookie thik ache")
@@ -207,7 +348,7 @@ class BrowserController(
 
     fun onLowMemory(level: Int) {
         try {
-            webView?.clearCache(false)
+            (activeWebView() ?: webViews.values.firstOrNull())?.clearCache(false)
             if (level >= 10) trimCacheIfNeeded(force = false)
         } catch (t: Throwable) {
             CrashLogger.log(service, "BrowserController.onLowMemory", t)
@@ -228,76 +369,11 @@ class BrowserController(
     fun destroy() {
         destroyed = true
         exitFullscreen()
-        destroyWebView()
+        for (id in webViews.keys.toList()) destroyTabWebView(id)
+        webViews.clear()
         tabs.clear()
         activeId = 0
         webContainer.removeAllViews()
-    }
-
-    private fun teardownFullscreen() {
-        val cv = customView
-        customView = null
-        customCallback = null
-        if (cv != null) {
-            try {
-                (cv.parent as? ViewGroup)?.removeView(cv)
-            } catch (t: Throwable) {
-                CrashLogger.log(service, "BrowserController.teardownFullscreen", t)
-            }
-        }
-        fullscreenContainer.visibility = View.GONE
-        fullscreenExit.visibility = View.GONE
-    }
-
-    private fun preserveActiveState() {
-        val tab = activeTab ?: return
-        val current = currentUrl()
-        if (!current.isNullOrBlank()) tab.url = current
-        val title = webView?.title
-        if (!title.isNullOrBlank()) tab.title = title
-    }
-
-    private fun currentUrl(): String? {
-        val live = webView?.url
-        return if (!live.isNullOrBlank() && live != "about:blank") live else activeTab?.url
-    }
-
-    private fun notifyTabs() {
-        onTabsChanged()
-    }
-
-    private fun loadActive() {
-        if (destroyed) return
-        val tab = activeTab ?: return
-        val wv = createWebView(tab)
-        webView = wv
-        webContainer.removeAllViews()
-        webContainer.addView(wv, FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT,
-            FrameLayout.LayoutParams.MATCH_PARENT
-        ))
-        wv.loadUrl(tab.url)
-        if (paused) {
-            wv.onPause()
-            wv.pauseTimers()
-        } else {
-            wv.resumeTimers()
-            wv.onResume()
-        }
-    }
-
-    private fun destroyWebView() {
-        val wv = webView
-        webView = null
-        if (wv != null) {
-            try {
-                wv.stopLoading()
-                (wv.parent as? ViewGroup)?.removeView(wv)
-                wv.destroy()
-            } catch (t: Throwable) {
-                CrashLogger.log(service, "BrowserController.destroyWebView", t)
-            }
-        }
         try {
             CookieManager.getInstance().flush()
         } catch (_: Throwable) {
@@ -305,21 +381,220 @@ class BrowserController(
         }
     }
 
+    private fun activeWebView(): WebView? = webViews[activeId]
+
+    private fun newTabModel(): Tab {
+        val custom = SettingsStore.homepage(service).takeIf { it.isNotBlank() }
+        return if (custom != null) {
+            Tab(nextId++, custom, SettingsStore.displayHost(custom))
+        } else {
+            Tab(nextId++, "", "Home", home = true)
+        }
+    }
+
+    private fun switchActiveTab(newId: Long) {
+        val oldWv = webViews[activeId]
+        if (oldWv != null) {
+            oldWv.visibility = View.GONE
+            pauseTabMedia(oldWv)
+        }
+        activeId = newId
+        val newTab = activeTab ?: return
+        val newWv = ensureWebView(newTab)
+        newWv.visibility = View.VISIBLE
+        if (!paused) resumeTab(newWv)
+    }
+
+    private fun ensureWebView(tab: Tab): WebView {
+        webViews[tab.id]?.let { return it }
+        val wv = createWebView(tab)
+        webViews[tab.id] = wv
+        webContainer.addView(
+            wv,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+        wv.visibility = if (tab.id == activeId) View.VISIBLE else View.GONE
+        try {
+            wv.settings.textZoom = effectiveTextZoom()
+        } catch (t: Throwable) {
+            CrashLogger.log(service, "BrowserController.ensureWebView.textZoom", t)
+        }
+        if (tab.id != activeId || paused) pauseTabMedia(wv)
+        return wv
+    }
+
+    private fun loadTab(tab: Tab, wv: WebView) {
+        tabErrors.remove(tab.id)
+        tabLoading[tab.id] = true
+        notifyStatus(tab.id)
+        if (tab.home) {
+            loadHome(wv)
+        } else {
+            wv.loadUrl(tab.url)
+        }
+    }
+
+    private fun loadHome(wv: WebView) {
+        wv.loadDataWithBaseURL(HOME_BASE_URL, buildHomeHtml(), "text/html", "UTF-8", null)
+    }
+
+    private fun buildHomeHtml(): String {
+        val bookmarks = SettingsStore.bookmarks(service)
+        val cards = StringBuilder()
+        if (bookmarks.isEmpty()) {
+            cards.append("<div class=\"empty\">Kono bookmark nei. Main app theke bookmark add korun.</div>")
+        } else {
+            for (bm in bookmarks) {
+                val title = escapeHtml(bm.title.ifBlank { SettingsStore.displayHost(bm.url) })
+                val host = escapeHtml(SettingsStore.displayHost(bm.url))
+                val url = escapeHtml(bm.url)
+                cards.append(
+                    "<a class=\"card\" href=\"$url\">" +
+                        "<div class=\"name\">$title</div>" +
+                        "<div class=\"host\">$host</div>" +
+                        "</a>"
+                )
+            }
+        }
+        return """
+            <!doctype html>
+            <html><head>
+            <meta charset="utf-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5">
+            <meta name="color-scheme" content="dark">
+            <style>
+              * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+              html, body { margin: 0; padding: 0; background: #0f1320; color: #eaf0ff; font-family: -apple-system, Roboto, sans-serif; }
+              body { padding: 16px 14px 24px; }
+              .title { font-size: 1.35rem; font-weight: 700; letter-spacing: 0.2px; }
+              .sub { margin-top: 4px; font-size: 0.78rem; color: #93a1c0; }
+              .grid { margin-top: 16px; display: grid; grid-template-columns: repeat(auto-fill, minmax(125px, 1fr)); gap: 10px; }
+              .card { display: block; text-decoration: none; color: #eaf0ff; background: #1b2338; border: 1px solid #2f3b5b; border-radius: 14px; padding: 13px 12px; min-height: 76px; }
+              .card:active { background: #263455; }
+              .name { font-size: 0.95rem; font-weight: 700; line-height: 1.25; word-break: break-word; }
+              .host { margin-top: 7px; font-size: 0.7rem; color: #8fd9c8; word-break: break-all; }
+              .empty { margin-top: 16px; padding: 16px; border-radius: 14px; background: #1b2338; border: 1px solid #2f3b5b; color: #aab6d3; font-size: 0.85rem; }
+              .foot { margin-top: 18px; font-size: 0.7rem; color: #7f8bab; line-height: 1.45; }
+            </style>
+            </head><body>
+              <div class="title">Floating Home</div>
+              <div class="sub">Bookmarks — tap kore open korun</div>
+              <div class="grid">$cards</div>
+              <div class="foot">Bookmark add/remove korte main app khulun. Homepage URL change korte chaile main app e custom URL set korun.</div>
+            </body></html>
+        """.trimIndent()
+    }
+
+    private fun escapeHtml(value: String): String {
+        return value
+            .replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+            .replace("\"", "&quot;")
+            .replace("'", "&#39;")
+    }
+
+    private fun computeTextZoom(widthPx: Int): Int {
+        val base = SettingsStore.textZoomBase(service)
+        if (!SettingsStore.autoTextZoom(service)) return base
+        val density = service.resources.displayMetrics.density.takeIf { it > 0f } ?: 1f
+        val widthDp = (widthPx / density).coerceAtLeast(1f)
+        val factor = sqrt(widthDp / REFERENCE_WIDTH_DP).toDouble()
+            .coerceIn(AUTO_ZOOM_MIN, AUTO_ZOOM_MAX)
+        // Quantize to 5% steps so small window drags never cause text to jump around.
+        val zoom = ((base * factor) / 5.0).roundToInt() * 5
+        return zoom.coerceIn(MIN_ZOOM, MAX_ZOOM)
+    }
+
+    private fun applyTextZoomToAll(force: Boolean) {
+        val zoom = effectiveTextZoom()
+        if (!force && zoom == lastAppliedTextZoom) return
+        lastAppliedTextZoom = zoom
+        for (wv in webViews.values) {
+            try {
+                wv.settings.textZoom = zoom
+            } catch (t: Throwable) {
+                CrashLogger.log(service, "BrowserController.applyTextZoom", t)
+            }
+        }
+    }
+
+    private fun notifyTabs() {
+        onTabsChanged()
+    }
+
+    private fun notifyStatus(tabId: Long) {
+        if (tabId != activeId) return
+        val error = tabErrors[tabId]
+        val loading = tabLoading[tabId] == true
+        onStatusChanged(tabId, loading, error)
+    }
+
+    private fun preserveActiveMeta() {
+        val tab = activeTab ?: return
+        val wv = activeWebView() ?: return
+        if (!tab.home) {
+            val live = wv.url
+            if (!live.isNullOrBlank() && live != "about:blank") {
+                if (live.startsWith(HOME_BASE_URL)) {
+                    tab.home = true
+                    tab.url = ""
+                } else {
+                    tab.url = live
+                }
+            }
+        }
+        val title = wv.title
+        if (!title.isNullOrBlank()) tab.title = if (tab.home) "Home" else title
+    }
+
+    private fun updateTabUrlFromWeb(tab: Tab, url: String?) {
+        if (url.isNullOrBlank() || url == "about:blank") return
+        if (url.startsWith(HOME_BASE_URL)) {
+            tab.home = true
+            tab.url = ""
+            tab.title = "Home"
+        } else {
+            tab.home = false
+            tab.url = url
+        }
+    }
+
+    private fun destroyTabWebView(tabId: Long) {
+        val wv = webViews.remove(tabId) ?: return
+        tabLoading.remove(tabId)
+        tabErrors.remove(tabId)
+        safeDestroyView(wv)
+    }
+
+    private fun safeDestroyView(wv: WebView) {
+        try {
+            wv.stopLoading()
+            (wv.parent as? ViewGroup)?.removeView(wv)
+            wv.destroy()
+        } catch (t: Throwable) {
+            CrashLogger.log(service, "BrowserController.safeDestroyView", t)
+        }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     private fun createWebView(tab: Tab): WebView {
+        val tabId = tab.id
         val wv = WebView(service)
         wv.layoutParams = FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
             FrameLayout.LayoutParams.MATCH_PARENT
         )
-        wv.setBackgroundColor(Color.BLACK)
+        wv.setBackgroundColor(Color.rgb(15, 19, 32))
         wv.isFocusable = true
         wv.isFocusableInTouchMode = true
 
         val settings = wv.settings
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
-        settings.databaseEnabled = true
         settings.loadsImagesAutomatically = true
         settings.useWideViewPort = true
         settings.loadWithOverviewMode = true
@@ -352,34 +627,65 @@ class BrowserController(
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 super.onPageStarted(view, url, favicon)
-                val active = activeTab ?: return
-                if (!url.isNullOrBlank() && url != "about:blank") active.url = url
+                if (webViews[tabId] !== view) return
+                val current = tabs.firstOrNull { it.id == tabId } ?: return
+                updateTabUrlFromWeb(current, url)
+                tabErrors.remove(tabId)
+                tabLoading[tabId] = true
+                if (tabId == activeId) notifyStatus(tabId)
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
-                val active = activeTab ?: return
-                if (!url.isNullOrBlank() && url != "about:blank") active.url = url
-                val title = view?.title
-                if (!title.isNullOrBlank()) active.title = title
+                if (webViews[tabId] !== view) return
+                val current = tabs.firstOrNull { it.id == tabId } ?: return
+                updateTabUrlFromWeb(current, url)
+                val pageTitle = view?.title
+                current.title = if (current.home) {
+                    "Home"
+                } else if (!pageTitle.isNullOrBlank()) {
+                    pageTitle
+                } else {
+                    current.title
+                }
+                tabLoading[tabId] = false
                 notifyTabs()
+                if (tabId == activeId) notifyStatus(tabId)
                 trimCacheIfNeeded(force = false)
             }
 
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: WebResourceError?
+            ) {
+                super.onReceivedError(view, request, error)
+                if (webViews[tabId] !== view) return
+                if (request?.isForMainFrame != true) return
+                tabLoading[tabId] = false
+                tabErrors[tabId] = error?.description?.toString() ?: "Page load hoyni"
+                notifyStatus(tabId)
+            }
+
             override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
-                CrashLogger.log(
-                    service,
-                    "WebView renderer gone (didCrash=${detail?.didCrash()})",
-                    IllegalStateException("WebView render process terminated")
-                )
                 if (destroyed) return true
-                destroyWebView()
-                onToast("Renderer crash — tab reload hocche")
-                service.mainHandler.post {
-                    if (!destroyed) {
-                        loadActive()
-                        notifyTabs()
-                    }
+                // Already closed/replaced by us: nothing to recover.
+                if (webViews[tabId] !== view) return true
+                val didCrash = detail?.didCrash() == true
+                val current = tabs.firstOrNull { it.id == tabId }
+                val label = if (didCrash) "Renderer crash" else "Renderer system theke reclaim hoyeche"
+                CrashLogger.note(
+                    service,
+                    "$label (didCrash=$didCrash) — tab reload hocche, url=${current?.url ?: "home"}"
+                )
+                webViews.remove(tabId)
+                if (view != null) safeDestroyView(view)
+                tabErrors.remove(tabId)
+                tabLoading[tabId] = true
+                if (tabId == activeId) notifyStatus(tabId)
+                if (current != null) {
+                    onToast(if (didCrash) "Renderer crash — tab reload hocche" else "Tab reload hocche")
+                    service.mainHandler.post { recoverTab(tabId) }
                 }
                 return true
             }
@@ -388,16 +694,17 @@ class BrowserController(
         wv.webChromeClient = object : WebChromeClient() {
             override fun onReceivedTitle(view: WebView?, title: String?) {
                 super.onReceivedTitle(view, title)
-                val active = activeTab ?: return
-                if (!title.isNullOrBlank()) {
-                    active.title = title
+                if (webViews[tabId] !== view) return
+                val current = tabs.firstOrNull { it.id == tabId } ?: return
+                if (!title.isNullOrBlank() && !current.home) {
+                    current.title = title
                     notifyTabs()
                 }
             }
 
             override fun onShowCustomView(view: View?, callback: WebChromeClient.CustomViewCallback?) {
                 if (view == null || callback == null) return
-                if (customView != null) {
+                if (tabId != activeId || customView != null) {
                     callback.onCustomViewHidden()
                     return
                 }
@@ -437,6 +744,35 @@ class BrowserController(
         return wv
     }
 
+    private fun recoverTab(tabId: Long) {
+        if (destroyed) return
+        val tab = tabs.firstOrNull { it.id == tabId } ?: return
+        if (webViews.containsKey(tabId)) return
+        val wv = ensureWebView(tab)
+        if (tabId == activeId) {
+            wv.visibility = View.VISIBLE
+            if (!paused) resumeTab(wv)
+        }
+        loadTab(tab, wv)
+        notifyTabs()
+        notifyStatus(tabId)
+    }
+
+    private fun teardownFullscreen() {
+        val cv = customView
+        customView = null
+        customCallback = null
+        if (cv != null) {
+            try {
+                (cv.parent as? ViewGroup)?.removeView(cv)
+            } catch (t: Throwable) {
+                CrashLogger.log(service, "BrowserController.teardownFullscreen", t)
+            }
+        }
+        fullscreenContainer.visibility = View.GONE
+        fullscreenExit.visibility = View.GONE
+    }
+
     private fun applyUserAgent(wv: WebView, tab: Tab) {
         val mobile = originalMobileUa ?: wv.settings.userAgentString
         wv.settings.userAgentString = if (tab.desktop) DESKTOP_UA else mobile
@@ -460,7 +796,7 @@ class BrowserController(
                 }
             }
             if (total > CACHE_LIMIT_BYTES) {
-                webView?.clearCache(true)
+                (activeWebView() ?: webViews.values.firstOrNull())?.clearCache(true)
                 CookieManager.getInstance().flush()
             }
         } catch (t: Throwable) {

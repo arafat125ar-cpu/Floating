@@ -14,8 +14,14 @@ object SettingsStore {
     private const val KEY_TARGET_LANG = "lang_target"
     private const val KEY_THEME = "theme"
     private const val KEY_NOTIFY_ASKED = "notify_asked"
+    private const val KEY_TEXT_ZOOM_BASE = "text_zoom_base"
+    private const val KEY_AUTO_TEXT_ZOOM = "auto_text_zoom"
+    private const val KEY_HOME_MIGRATED = "home_migrated_v2"
+    private const val OLD_DEFAULT_HOME = "https://www.youtube.com/"
 
-    const val DEFAULT_HOMEPAGE = "https://www.youtube.com/"
+    // Empty homepage means the built-in floating bookmark homepage.
+    const val DEFAULT_HOMEPAGE = ""
+    const val DEFAULT_TEXT_ZOOM_BASE = 100
     const val DEFAULT_SOURCE_LANG = "auto"
     const val DEFAULT_TARGET_LANG = "bn"
     const val THEME_SYSTEM = "system"
@@ -32,6 +38,14 @@ object SettingsStore {
     private fun prefs(context: Context) =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
+    fun migrateHomepage(context: Context) {
+        val p = prefs(context)
+        if (p.getBoolean(KEY_HOME_MIGRATED, false)) return
+        val edit = p.edit().putBoolean(KEY_HOME_MIGRATED, true)
+        if (p.getString(KEY_HOME, null) == OLD_DEFAULT_HOME) edit.remove(KEY_HOME)
+        edit.apply()
+    }
+
     fun homepage(context: Context): String {
         return prefs(context).getString(KEY_HOME, null)
             ?.takeIf { it.isNotBlank() }
@@ -40,6 +54,20 @@ object SettingsStore {
 
     fun setHomepage(context: Context, url: String) {
         prefs(context).edit().putString(KEY_HOME, url).apply()
+    }
+
+    fun textZoomBase(context: Context): Int =
+        prefs(context).getInt(KEY_TEXT_ZOOM_BASE, DEFAULT_TEXT_ZOOM_BASE).coerceIn(80, 160)
+
+    fun setTextZoomBase(context: Context, zoom: Int) {
+        prefs(context).edit().putInt(KEY_TEXT_ZOOM_BASE, zoom.coerceIn(80, 160)).apply()
+    }
+
+    fun autoTextZoom(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_AUTO_TEXT_ZOOM, true)
+
+    fun setAutoTextZoom(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_AUTO_TEXT_ZOOM, enabled).apply()
     }
 
     fun bookmarks(context: Context): List<Bookmark> {

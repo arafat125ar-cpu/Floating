@@ -229,7 +229,7 @@ class MainActivity : Activity() {
         browserCard.addView(
             makeText("Start page / bookmark homepage", 12f, Palette.MUTED, bold = true)
         )
-        homeInput = makeInput("https://www.youtube.com/", SettingsStore.homepage(this))
+        homeInput = makeInput("Optional URL (khali = bookmark homepage)", SettingsStore.homepage(this))
         addSpaced(browserCard, homeInput, 6)
         val saveHomeBtn = primaryButton("Save homepage").apply {
             setOnClickListener { saveHomepage() }
@@ -264,9 +264,10 @@ class MainActivity : Activity() {
         cardTitle(memCard, "RAM & cache")
         memCard.addView(
             makeText(
-                "Shudhu active tab er WebView load thake; onno tab e switch korle seti destroy hoy. " +
-                    "Cache 80 MB er beshi hole auto-clear hoy, kintu cookie/login thake. " +
-                    "WebView er nijer renderer memory Chromium manage kore — details README te ache.",
+                "Floating window ON thakle shob tab er WebView load thake — tab switch korle destroy/reload hoy na. " +
+                    "Beshi tab khula rakhle beshi RAM lagbe, tai darkar na hole tab bondho korun. " +
+                    "Text size toolbar er Aa theke control korun; Auto ON thakle window width onujayi ±12% er bhitore controlled vabe scale hoy. " +
+                    "Cache 80 MB er beshi hole auto-clear hoy, kintu cookie/login thake. Renderer crash hole tab auto-reload hoy.",
                 12f,
                 Palette.MUTED
             ).apply { setLineSpacing(0f, 1.15f) }
@@ -503,7 +504,14 @@ class MainActivity : Activity() {
     // ---------------------------------------------------------------------------------------------
 
     private fun saveHomepage() {
-        val url = SettingsStore.normalizeUrl(homeInput.text.toString())
+        val raw = homeInput.text.toString().trim()
+        if (raw.isEmpty()) {
+            SettingsStore.setHomepage(this, "")
+            homeInput.setText("")
+            toast("Bookmark homepage set hoyeche")
+            return
+        }
+        val url = SettingsStore.normalizeUrl(raw)
         if (url == null) {
             toast("Valid http/https URL din")
             return

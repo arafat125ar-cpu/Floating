@@ -44,6 +44,15 @@ object CrashLogger {
         }
     }
 
+    fun note(context: Context, message: String) {
+        try {
+            val stamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
+            append(context.applicationContext, "\n===== $stamp | $message =====\n")
+        } catch (_: Throwable) {
+            // Best effort only.
+        }
+    }
+
     fun read(context: Context): String {
         return try {
             val file = File(context.applicationContext.filesDir, FILE_NAME)

@@ -30,7 +30,6 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
-import android.view.ViewOutlineProvider
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
@@ -83,10 +82,19 @@ class FloatingService : Service() {
     private var webContainer: FrameLayout? = null
     private var fullscreenLayer: FrameLayout? = null
     private var fullscreenExit: TextView? = null
+    private var topBarRow: LinearLayout? = null
     private var toolbarRow: LinearLayout? = null
     private var tabStripScroll: HorizontalScrollView? = null
     private var tabStrip: LinearLayout? = null
     private var desktopButton: TextView? = null
+    private var textPanel: LinearLayout? = null
+    private var textZoomLabel: TextView? = null
+    private var autoTextButton: TextView? = null
+    private var textPanelOpen = false
+    private var browserStatusOverlay: FrameLayout? = null
+    private var browserStatusTitle: TextView? = null
+    private var browserStatusDetail: TextView? = null
+    private var browserStatusRetry: TextView? = null
     private val modeButtons = LinkedHashMap<Mode, TextView>()
     private val toolbarButtons = ArrayList<TextView>()
 
@@ -309,6 +317,9 @@ class FloatingService : Service() {
         try {
             windowManager.addView(root, params)
             minimized = false
+            browser?.updateTextZoomForWidth(params.width)
+            refreshTextZoomUi()
+            browser?.start()
             root.post { root.requestApplyInsets() }
             updatePlaybackState()
         } catch (t: Throwable) {
@@ -342,6 +353,8 @@ class FloatingService : Service() {
         applyGeometryToParams(params, sw, sh, geometry.loadWindow(inLandscape))
         try {
             windowManager.addView(root, params)
+            browser?.updateTextZoomForWidth(params.width)
+            refreshTextZoomUi()
             root.post { root.requestApplyInsets() }
         } catch (t: Throwable) {
             CrashLogger.log(this, "FloatingService.restoreFromBubble", t)
@@ -582,7 +595,11 @@ class FloatingService : Service() {
                     true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    if (dragging) saveGeometryFromParams()
+                    if (dragging) {
+                        saveGeometryFromParams()
+                        browser?.updateTextZoomForWidth(params.width)
+                        refreshTextZoomUi()
+                    }
                     true
                 }
                 else -> false
@@ -687,6 +704,8 @@ class FloatingService : Service() {
         } catch (t: Throwable) {
             CrashLogger.log(this, "FloatingService.syncOrientation", t)
         }
+        browser?.updateTextZoomForWidth(params.width)
+        refreshTextZoomUi()
         root.requestApplyInsets()
     }
 
@@ -710,20 +729,104 @@ class FloatingService : Service() {
     private fun applyCompactMode() {
         val toolbar = toolbarRow ?: return
         val lp = toolbar.layoutParams as? LinearLayout.LayoutParams ?: return
-        lp.height = if (compactMode) dp(28) else dp(40)
+        lp.height = if (compactMode) dp(25) else dp(30)
         toolbar.layoutParams = lp
-        val padH = if (compactMode) dp(3) else dp(4)
-        val padV = if (compactMode) 0 else dp(2)
+        val padH = if (compactMode) dp(1) else dp(2)
+        val padV = if (compactMode) 0 else dp(1)
         toolbar.setPadding(padH, padV, padH, padV)
         for (button in toolbarButtons) {
             val blp = button.layoutParams as? LinearLayout.LayoutParams ?: continue
-            val margin = if (compactMode) dp(1) else dp(2)
+            val margin = if (compactMode) 0 else dp(1)
             blp.setMargins(margin, 0, margin, 0)
             button.layoutParams = blp
-            button.textSize = if (compactMode) 10f else 13f
+            button.textSize = if (compactMode) 10f else 11f
         }
-        tabStripScroll?.visibility = if (compactMode) View.GONE else View.VISIBLE
+        val top = topBarRow
+        val tlp = top?.layoutParams as? LinearLayout.LayoutParams
+        if (top != null && tlp != null) {
+            tlp.height = if (compactMode) dp(30) else dp(34)
+            top.layoutParams = tlp
+        }
+        refreshTextPanelVisibility()
+        updateTabStripVisibility()
         toolbar.requestLayout()
+    }
+
+    private fun updateTabStripVisibility() {
+        val tabCount = browser?.tabCount ?: 0
+        tabStripScroll?.visibility = if (compactMode || tabCount <= 1) View.GONE else View.VISIBLE
+    }
+
+    private fun refreshTextPanelVisibility() {
+        textPanel?.visibility = if (textPanelOpen && !compactMode) View.VISIBLE else View.GONE
+    }
+
+    private fun toggleTextPanel() {
+        textPanelOpen = !textPanelOpen
+        refreshTextPanelVisibility()
+        refreshTextZoomUi()
+    }
+
+    private fun adjustTextZoom(delta: Int) {
+        browser?.adjustTextZoom(delta) ?: return
+        refreshTextZoomUi()
+    }
+
+    private fun toggleAutoTextZoom() {
+        browser?.toggleAutoTextZoom() ?: return
+        refreshTextZoomUi()
+    }
+
+    private fun resetTextZoom() {
+        browser?.resetTextZoom() ?: return
+        refreshTextZoomUi()
+    }
+
+    private fun refreshTextZoomUi() {
+        val controller = browser ?: return
+        textZoomLabel?.text = "${controller.effectiveTextZoom()}%"
+        val auto = SettingsStore.autoTextZoom(this)
+        autoTextButton?.text = if (auto) "Auto ON" else "Auto OFF"
+        autoTextButton?.background = roundedBg(
+            if (auto) Palette.ACCENT else Palette.OVERLAY_CHIP,
+            6f
+        )
+        autoTextButton?.setTextColor(if (auto) Color.WHITE else Palette.OVERLAY_TEXT)
+    }
+
+    private fun handleBrowserStatus(tabId: Long, loading: Boolean, error: String?) {
+        val controller = browser ?: return
+        if (controller.activeTabId != tabId) return
+        val overlay = browserStatusOverlay ?: return
+        val title = browserStatusTitle ?: return
+        val detail = browserStatusDetail ?: return
+        val retry = browserStatusRetry ?: return
+        when {
+            error != null -> {
+                overlay.visibility = View.VISIBLE
+                overlay.setBackgroundColor(0x77000000)
+                overlay.isClickable = true
+                title.text = "Page load hoyni"
+                title.setTextColor(Palette.WARN)
+                detail.text = error
+                detail.visibility = View.VISIBLE
+                retry.visibility = View.VISIBLE
+            }
+            loading -> {
+                overlay.visibility = View.VISIBLE
+                overlay.setBackgroundColor(Color.TRANSPARENT)
+                overlay.isClickable = false
+                title.text = "Loading…"
+                title.setTextColor(Palette.OVERLAY_TEXT)
+                detail.visibility = View.GONE
+                retry.visibility = View.GONE
+            }
+            else -> {
+                overlay.visibility = View.GONE
+                overlay.setBackgroundColor(Color.TRANSPARENT)
+                overlay.isClickable = false
+            }
+        }
     }
 
     private fun registerScreenReceiver() {
@@ -755,8 +858,6 @@ class FloatingService : Service() {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = roundedBg(Palette.OVERLAY, 16f, Palette.STROKE, 1f)
-            clipToOutline = true
-            outlineProvider = ViewOutlineProvider.BACKGROUND
         }
         root.addView(
             card,
@@ -766,65 +867,96 @@ class FloatingService : Service() {
             )
         )
 
-        // Top bar: drag handle, mode switch, minimize, close.
+        // Compact top bar: drag handle, mode switch, text size, minimize, close.
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4), 0, dp(4), 0)
+            setPadding(dp(2), 0, dp(2), 0)
         }
-        topBar.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(42))
-        val dragHandle = makeText("⠿", 18f, Palette.MUTED, bold = true).apply {
+        topBar.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(34))
+        topBarRow = topBar
+        val dragHandle = makeText("⠿", 15f, Palette.MUTED, bold = true).apply {
             gravity = Gravity.CENTER
             contentDescription = "Move window"
         }
         attachDrag(dragHandle)
-        topBar.addView(dragHandle, LinearLayout.LayoutParams(dp(30), LinearLayout.LayoutParams.MATCH_PARENT))
+        topBar.addView(dragHandle, LinearLayout.LayoutParams(dp(24), LinearLayout.LayoutParams.MATCH_PARENT))
 
         val modeSwitch = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
         modeSwitch.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
-            setMargins(dp(2), dp(6), dp(4), dp(6))
+            setMargins(dp(1), dp(2), dp(2), dp(2))
         }
         for (m in Mode.values()) {
             val btn = makeText(m.label, 10f, Palette.OVERLAY_TEXT, bold = true).apply {
                 gravity = Gravity.CENTER
                 isClickable = true
                 isFocusable = true
+                setPadding(0, 0, 0, 0)
                 setOnClickListener { setMode(m) }
             }
             modeSwitch.addView(
                 btn,
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
-                    setMargins(dp(2), 0, dp(2), 0)
+                    setMargins(dp(1), 0, dp(1), 0)
                 }
             )
             modeButtons[m] = btn
         }
         topBar.addView(modeSwitch)
 
+        val textBtn = makeTopButton("Aa", "Text size").apply {
+            setOnClickListener { toggleTextPanel() }
+        }
         val minBtn = makeTopButton("—", "Minimize to bubble").apply {
             setOnClickListener { minimizeToBubble() }
         }
         val closeBtn = makeTopButton("✕", "Close floating window").apply {
             setOnClickListener { closeWindow() }
         }
-        topBar.addView(minBtn, LinearLayout.LayoutParams(dp(32), dp(30)).apply {
-            setMargins(dp(2), 0, dp(2), 0)
+        topBar.addView(textBtn, LinearLayout.LayoutParams(dp(28), dp(25)).apply {
+            setMargins(dp(1), 0, dp(1), 0)
         })
-        topBar.addView(closeBtn, LinearLayout.LayoutParams(dp(32), dp(30)).apply {
-            setMargins(dp(2), 0, 0, 0)
+        topBar.addView(minBtn, LinearLayout.LayoutParams(dp(26), dp(25)).apply {
+            setMargins(dp(1), 0, dp(1), 0)
+        })
+        topBar.addView(closeBtn, LinearLayout.LayoutParams(dp(26), dp(25)).apply {
+            setMargins(dp(1), 0, 0, 0)
         })
         card.addView(topBar)
+
+        // Collapsible text-size panel (Aa).
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(3), 0, dp(3), 0)
+            visibility = View.GONE
+        }
+        panel.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(28))
+        textPanel = panel
+        val minusBtn = makePanelButton("A−").apply { setOnClickListener { adjustTextZoom(-10) } }
+        textZoomLabel = makeText("100%", 10.5f, Palette.MUTED, bold = true).apply {
+            gravity = Gravity.CENTER
+        }
+        val plusBtn = makePanelButton("A+").apply { setOnClickListener { adjustTextZoom(10) } }
+        autoTextButton = makePanelButton("Auto ON").apply { setOnClickListener { toggleAutoTextZoom() } }
+        val resetBtn = makePanelButton("Reset").apply { setOnClickListener { resetTextZoom() } }
+        panel.addView(minusBtn, LinearLayout.LayoutParams(0, dp(23), 0.9f).apply { setMargins(dp(1), 0, dp(1), 0) })
+        panel.addView(textZoomLabel, LinearLayout.LayoutParams(0, dp(23), 1.05f))
+        panel.addView(plusBtn, LinearLayout.LayoutParams(0, dp(23), 0.9f).apply { setMargins(dp(1), 0, dp(1), 0) })
+        panel.addView(autoTextButton, LinearLayout.LayoutParams(0, dp(23), 1.75f).apply { setMargins(dp(1), 0, dp(1), 0) })
+        panel.addView(resetBtn, LinearLayout.LayoutParams(0, dp(23), 1.2f).apply { setMargins(dp(1), 0, dp(1), 0) })
+        card.addView(panel)
 
         // Browser toolbar.
         val toolbar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4), dp(2), dp(4), dp(2))
+            setPadding(dp(2), dp(1), dp(2), dp(1))
         }
-        toolbar.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(40))
+        toolbar.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(30))
         toolbarRow = toolbar
         val toolSpecs = listOf<Pair<String, () -> Unit>>(
             "◀" to { browser?.goBack() },
@@ -834,28 +966,28 @@ class FloatingService : Service() {
             "+" to { browser?.newTab() },
             "DT" to { browser?.toggleDesktop() }
         )
-        toolSpecs.forEachIndexed { index, (label, action) ->
+        toolSpecs.forEach { (label, action) ->
             val btn = makeToolButton(label).apply { setOnClickListener { action() } }
             if (label == "DT") desktopButton = btn
             toolbarButtons.add(btn)
             toolbar.addView(
                 btn,
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
-                    setMargins(dp(2), 0, dp(2), 0)
+                    setMargins(dp(1), 0, dp(1), 0)
                 }
             )
         }
         card.addView(toolbar)
 
-        // Tab strip.
+        // Compact tab strip (shown automatically once there are 2+ tabs).
         val scroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
         }
-        scroll.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(34))
+        scroll.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(26))
         val strip = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4), dp(2), dp(4), dp(2))
+            setPadding(dp(2), dp(1), dp(2), dp(1))
         }
         scroll.addView(
             strip,
@@ -882,6 +1014,57 @@ class FloatingService : Service() {
             )
         }
         bArea.addView(webBox)
+
+        // Native loading/error overlay so a blank WebView is never just an unexplained black rectangle.
+        val status = FrameLayout(this).apply {
+            visibility = View.GONE
+        }
+        val statusBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            background = roundedBg(0xEE1A1D24.toInt(), 12f, Palette.STROKE, 1f)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+        }
+        val statusTitle = makeText("Loading…", 12f, Palette.OVERLAY_TEXT, bold = true).apply {
+            gravity = Gravity.CENTER
+        }
+        val statusDetail = makeText("", 11f, Palette.MUTED).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(4), 0, dp(6))
+            visibility = View.GONE
+        }
+        val statusRetry = makeText("Retry", 11f, Color.WHITE, bold = true).apply {
+            gravity = Gravity.CENTER
+            background = roundedBg(Palette.ACCENT, 8f)
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            visibility = View.GONE
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { browser?.retryActive() }
+        }
+        statusBox.addView(statusTitle)
+        statusBox.addView(statusDetail)
+        statusBox.addView(statusRetry)
+        status.addView(
+            statusBox,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER
+            ).apply { setMargins(dp(14), dp(14), dp(14), dp(14)) }
+        )
+        bArea.addView(
+            status,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+        browserStatusOverlay = status
+        browserStatusTitle = statusTitle
+        browserStatusDetail = statusDetail
+        browserStatusRetry = statusRetry
+
         browserArea = bArea
         webContainer = webBox
         host.addView(bArea)
@@ -943,31 +1126,47 @@ class FloatingService : Service() {
             fullscreenContainer = full,
             fullscreenExit = exit,
             onTabsChanged = { refreshTabs() },
-            onToast = { message -> showToast(message) }
+            onToast = { message -> showToast(message) },
+            onStatusChanged = { tabId, loading, error ->
+                handleBrowserStatus(tabId, loading, error)
+            }
         )
         browser = controller
-        controller.start()
 
         refreshModeButtons()
         refreshModeAreas()
+        refreshTextZoomUi()
         applyCompactMode()
         return root
     }
 
     private fun makeTopButton(label: String, description: String): TextView {
-        return makeText(label, 15f, Palette.MUTED, bold = true).apply {
+        return makeText(label, 12.5f, Palette.MUTED, bold = true).apply {
             gravity = Gravity.CENTER
-            background = roundedBg(Palette.OVERLAY_CHIP, 9f)
+            background = roundedBg(Palette.OVERLAY_CHIP, 8f)
+            setPadding(0, 0, 0, 0)
             contentDescription = description
             isClickable = true
             isFocusable = true
         }
     }
 
-    private fun makeToolButton(label: String): TextView {
-        return makeText(label, 13f, Palette.OVERLAY_TEXT).apply {
+    private fun makePanelButton(label: String): TextView {
+        return makeText(label, 10f, Palette.OVERLAY_TEXT, bold = true).apply {
             gravity = Gravity.CENTER
-            background = roundedBg(Palette.OVERLAY_CHIP, 7f)
+            background = roundedBg(Palette.OVERLAY_CHIP, 6f)
+            setPadding(0, 0, 0, 0)
+            isClickable = true
+            isFocusable = true
+            maxLines = 1
+        }
+    }
+
+    private fun makeToolButton(label: String): TextView {
+        return makeText(label, 11f, Palette.OVERLAY_TEXT, bold = true).apply {
+            gravity = Gravity.CENTER
+            background = roundedBg(Palette.OVERLAY_CHIP, 6f)
+            setPadding(0, 0, 0, 0)
             isClickable = true
             isFocusable = true
             maxLines = 1
@@ -1015,21 +1214,21 @@ class FloatingService : Service() {
             val chip = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                background = roundedBg(if (active) Palette.ACCENT else Palette.OVERLAY_CHIP, 8f)
-                setPadding(dp(8), 0, dp(4), 0)
+                background = roundedBg(if (active) Palette.ACCENT else Palette.OVERLAY_CHIP, 6f)
+                setPadding(dp(6), 0, dp(1), 0)
                 isClickable = true
                 setOnClickListener { controller.selectTab(tab.id) }
             }
             val rawTitle = tab.title.ifBlank { SettingsStore.displayHost(tab.url) }
-            val title = if (rawTitle.length > 16) rawTitle.take(15) + "…" else rawTitle
-            val titleView = makeText(title, 11f, if (active) Color.WHITE else Palette.MUTED, bold = active).apply {
+            val title = if (rawTitle.length > 12) rawTitle.take(11) + "…" else rawTitle
+            val titleView = makeText(title, 10f, if (active) Color.WHITE else Palette.MUTED, bold = active).apply {
                 maxLines = 1
-                setPadding(0, 0, dp(6), 0)
+                setPadding(0, 0, dp(3), 0)
             }
             chip.addView(titleView)
-            val close = makeText("×", 14f, if (active) Color.WHITE else Palette.MUTED, bold = true).apply {
+            val close = makeText("×", 12f, if (active) Color.WHITE else Palette.MUTED, bold = true).apply {
                 gravity = Gravity.CENTER
-                setPadding(dp(4), 0, dp(4), 0)
+                setPadding(dp(3), 0, dp(3), 0)
                 contentDescription = "Close tab"
                 setOnClickListener { controller.closeTab(tab.id) }
             }
@@ -1038,26 +1237,27 @@ class FloatingService : Service() {
                 chip,
                 LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
-                    dp(28)
-                ).apply { setMargins(dp(2), 0, dp(2), 0) }
+                    dp(21)
+                ).apply { setMargins(dp(1), 0, dp(1), 0) }
             )
         }
-        val add = makeText("+", 16f, Palette.MUTED, bold = true).apply {
+        val add = makeText("+", 13f, Palette.MUTED, bold = true).apply {
             gravity = Gravity.CENTER
-            background = roundedBg(Palette.OVERLAY_CHIP, 8f)
+            background = roundedBg(Palette.OVERLAY_CHIP, 6f)
             contentDescription = "New tab"
             setOnClickListener { controller.newTab() }
         }
         strip.addView(
             add,
-            LinearLayout.LayoutParams(dp(32), dp(28)).apply { setMargins(dp(3), 0, dp(3), 0) }
+            LinearLayout.LayoutParams(dp(24), dp(21)).apply { setMargins(dp(2), 0, dp(2), 0) }
         )
         val desktop = desktopButton
         if (desktop != null) {
             val isDesktop = controller.desktopActive
-            desktop.background = roundedBg(if (isDesktop) Palette.ACCENT else Palette.OVERLAY_CHIP, 7f)
+            desktop.background = roundedBg(if (isDesktop) Palette.ACCENT else Palette.OVERLAY_CHIP, 6f)
             desktop.setTextColor(if (isDesktop) Color.WHITE else Palette.OVERLAY_TEXT)
         }
+        updateTabStripVisibility()
     }
 
     private fun refreshModeButtons() {

@@ -19,8 +19,10 @@ CI only proves that the Gradle build succeeded. It does not install or test the 
 
 ### Floating window
 - Own overlay window (`TYPE_APPLICATION_OVERLAY`), because HyperOS floating window is not supported on this phone.
+- Compact top bar/toolbar/tab chips to save space in the floating window; the tab strip appears once 2+ tabs are open.
 - Move by dragging the `⠿` handle in the top bar; resize with the bottom-right `◢` handle.
 - Size is stored as fractions of the screen, position/size separately for portrait and landscape.
+- **Text size:** `Aa` opens A− / A+ (base 80–160%), Auto ON/OFF and Reset. Auto ON scales text with window width inside a controlled ±12% range (5% steps), so resizing never makes text jump dramatically.
 - Minimize (`—`) turns the window into a draggable circular bubble (`F`); tap the bubble to restore.
 - Close (`✕`) turns the whole feature off and stops the service.
 - Mode switch: **Browser | Notes | Translate**. Notes/Translate are Stage 2 placeholders in this build; switching to them pauses browser media.
@@ -43,10 +45,11 @@ CI only proves that the Gradle build succeeded. It does not install or test the 
 - Crash logs are saved to the app-private file `files/crash_log.txt` (uncaught Java/Kotlin exceptions and service errors, up to 128 KB). **Copy crash log** copies the saved text to the clipboard. Native WebView/Chromium renderer crashes cannot always be caught by the Java handler; renderer death is logged via `onRenderProcessGone` where possible.
 
 ### Browser
-- Multiple tabs (up to 8), tab strip with per-tab close, new tab, back/forward/reload/home, desktop mode per tab.
-- Start page = bookmark homepage; bookmarks are added/deleted/set-home from the main app.
-- Only the active tab has a WebView. Switching tabs saves the URL/title and destroys the old WebView; returning loads the tab again. There is no session restore after the service is stopped/restarted (by design).
+- Multiple tabs (up to 8), compact tab strip with per-tab close, new tab, back/forward/reload/home, desktop mode per tab.
+- Start page is the built-in **Floating Home** bookmark page (dark theme, visible even before network loads); a custom homepage URL can be set in the main app, leave it empty to use the bookmark page. Bookmarks are added/deleted/set-home from the main app.
+- While the floating window is ON, **every open tab keeps its own WebView loaded**. Switching tabs only changes visibility and pauses media in the hidden tab; nothing is destroyed or reloaded. There is still no session restore after the service is stopped/restarted (by design).
 - Cookies, logins and site storage are kept (CookieManager + DOM storage). Tabs are not persisted across restarts.
+- If a page fails to load, a visible error card with detail + **Retry** appears instead of an unexplained black area.
 - Links with non-`http/https/about` schemes (`intent://`, `market://`, `fb://`, `whatsapp://`, `mailto:`, `tel:` etc.) are blocked so websites cannot launch external apps.
 - Google sign-in inside WebView is blocked by Google itself. This app does **not** spoof or bypass it. Guest YouTube browsing works (default homepage `https://www.youtube.com/`).
 - Fullscreen video opens inside the floating window's own bounds (a full-size layer inside the overlay) with an **Exit fullscreen** button, not as a separate activity or external player.
@@ -60,10 +63,11 @@ Media is paused (JS pauses `<video>/<audio>`, then `WebView.onPause()` + `pauseT
 It resumes when returning to Browser in the visible window with the screen on.
 
 ### RAM / cache
-- Only the active tab's WebView exists; background tabs are destroyed, and renderer crashes are handled with `onRenderProcessGone` (tab is recreated and reloaded).
+- All open tabs keep a WebView while floating window is ON (as requested). More open tabs means more RAM use, so close unneeded tabs to free memory.
+- A WebView renderer reclaimed/crashed is handled with `onRenderProcessGone`: the affected tab is recreated and reloaded automatically; crash log records a short note without a fake stack trace.
 - On `onTrimMemory` / `onLowMemory`, WebView RAM cache is cleared (`clearCache(false)`).
 - Disk cache is checked and cleared if WebView data exceeds 80 MB; **Clear cache (login thakbe)** clears WebView cache without clearing cookies, so logins stay.
-- **Real limits:** Chromium's WebView renderer memory is managed by the OS/Chromium, not by this app. A long video page can still grow its renderer heap over time; the app can cap tab count, destroy inactive tabs, trim cache, handle renderer crashes, and let Chromium reclaim memory, but Android does not let an app set a hard memory ceiling on a WebView renderer. Closing/reopening the tab (or minimizing to bubble and closing) is the reliable reset.
+- **Real limits:** Chromium's WebView renderer memory is managed by the OS/Chromium, not by this app. A long video page can still grow its renderer heap over time; the app can cap tab count, trim cache, handle renderer crashes, and let Chromium reclaim memory, but Android does not let an app set a hard memory ceiling on a WebView renderer. Closing tabs or turning the floating window OFF/ON is the reliable reset.
 
 ## Signing (as requested)
 
@@ -87,7 +91,7 @@ The unique icon lives at `assets/app_icon.png` (1024×1024). `tools/generate_ico
 - `app/src/main/java/com/arafat125ar/floating/`
   - `MainActivity.kt` — setup screen, app toggle, bookmarks/homepage, crash log card
   - `FloatingService.kt` — foreground service, overlay window/bubble, geometry, keyboard rules, media pause
-  - `BrowserController.kt` — tabs, single active WebView, WebViewClient/ChromeClient, fullscreen video, cache
+  - `BrowserController.kt` — tabs (one live WebView per tab), WebViewClient/ChromeClient, bookmark home, text zoom, fullscreen video, cache
   - `FloatingController.kt` — single source of truth for state, start/stop, tile refresh
   - `FloatingTileService.kt` — Quick Settings tile
   - `SettingsStore.kt`, `OverlayGeometry.kt`, `CrashLogger.kt`, `FloatingApp.kt`, `Ui.kt`

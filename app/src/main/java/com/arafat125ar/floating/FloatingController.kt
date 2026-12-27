@@ -93,6 +93,7 @@ object FloatingController {
             } catch (t: Throwable) {
                 CrashLogger.log(app, "FloatingController.requestClearCache", t)
             }
+            return
         }
         try {
             val wv = WebView(app)
