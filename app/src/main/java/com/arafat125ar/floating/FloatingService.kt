@@ -622,6 +622,11 @@ class FloatingService : Service() {
     // Geometry + orientation + keyboard rules
     // ---------------------------------------------------------------------------------------------
 
+    fun currentWindowWidthPx(): Int {
+        val width = mainParams?.width ?: 0
+        return if (width > 0) width else screenSize().first
+    }
+
     private fun screenSize(): Pair<Int, Int> {
         return if (Build.VERSION.SDK_INT >= 30) {
             val bounds = windowManager.currentWindowMetrics.bounds

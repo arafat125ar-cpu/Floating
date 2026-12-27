@@ -264,7 +264,7 @@ class BrowserController(
         }
     }
 
-    fun onWindowResized(widthPx: Int) {
+    fun updateTextZoomForWidth(widthPx: Int) {
         if (widthPx <= 0) return
         windowWidthPx = widthPx
         applyTextZoomToAll(force = false)
