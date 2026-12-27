@@ -112,7 +112,7 @@ class BrowserController(
     private var lastAppliedUiZoom = -1
     private var appliedDark = Palette.isDark
     private var pendingVideoZoom = false
-    private val videoZoomCheck = object : Runnable {
+    private val videoZoomCheck: Runnable = object : Runnable {
         override fun run() {
             if (destroyed || !pendingVideoZoom) return
             val wv = activeWebView()
