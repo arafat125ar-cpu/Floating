@@ -1039,16 +1039,17 @@ class FloatingService : Service() {
             gravity = Gravity.CENTER
         }
         val plusBtn = makePanelButton("A+").apply { setOnClickListener { adjustTextZoom(10) } }
-        autoTextButton = makePanelButton("Auto ON").apply { setOnClickListener { toggleAutoTextZoom() } }
+        val autoBtn = makePanelButton("Auto ON").apply { setOnClickListener { toggleAutoTextZoom() } }
+        autoTextButton = autoBtn
         val resetBtn = makePanelButton("Reset").apply { setOnClickListener { resetTextZoom() } }
         panelButtons.add(minusBtn)
         panelButtons.add(plusBtn)
-        panelButtons.add(autoTextButton)
+        panelButtons.add(autoBtn)
         panelButtons.add(resetBtn)
         panel.addView(minusBtn, LinearLayout.LayoutParams(0, dp(23), 0.9f).apply { setMargins(dp(1), 0, dp(1), 0) })
         panel.addView(textZoomLabel, LinearLayout.LayoutParams(0, dp(23), 1.05f))
         panel.addView(plusBtn, LinearLayout.LayoutParams(0, dp(23), 0.9f).apply { setMargins(dp(1), 0, dp(1), 0) })
-        panel.addView(autoTextButton, LinearLayout.LayoutParams(0, dp(23), 1.75f).apply { setMargins(dp(1), 0, dp(1), 0) })
+        panel.addView(autoBtn, LinearLayout.LayoutParams(0, dp(23), 1.75f).apply { setMargins(dp(1), 0, dp(1), 0) })
         panel.addView(resetBtn, LinearLayout.LayoutParams(0, dp(23), 1.2f).apply { setMargins(dp(1), 0, dp(1), 0) })
         card.addView(panel)
 
