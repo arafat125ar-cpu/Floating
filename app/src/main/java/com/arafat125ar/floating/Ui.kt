@@ -31,7 +31,7 @@ fun Context.dp(value: Int): Int = (value * resources.displayMetrics.density + 0.
 
 fun Context.dpF(value: Float): Float = value * resources.displayMetrics.density
 
-fun roundedBg(
+fun Context.roundedBg(
     color: Int,
     radiusDp: Float,
     strokeColor: Int? = null,
