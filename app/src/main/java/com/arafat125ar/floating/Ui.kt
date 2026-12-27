@@ -37,12 +37,13 @@ fun roundedBg(
     strokeColor: Int? = null,
     strokeDp: Float = 1f
 ): GradientDrawable {
+    val density = resources.displayMetrics.density
     return GradientDrawable().apply {
         shape = GradientDrawable.RECTANGLE
-        cornerRadius = radiusDp * resources.displayMetrics.density
+        cornerRadius = radiusDp * density
         setColor(color)
         if (strokeColor != null) {
-            setStroke((strokeDp * resources.displayMetrics.density + 0.5f).toInt(), strokeColor)
+            setStroke((strokeDp * density + 0.5f).toInt(), strokeColor)
         }
     }
 }
