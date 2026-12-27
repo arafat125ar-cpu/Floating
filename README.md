@@ -2,10 +2,10 @@
 
 A lightweight personal floating browser for Android, built in native Kotlin with Android WebView (no third-party libraries) and released by GitHub Actions.
 
-- **Stage 1 (current):** floating overlay window, bubble, Quick Settings tile, app on/off, synced state, running notification, permission/setup screen, crash log, browser tabs/bookmarks, media pause, RAM/cache handling.
-- **Stage 2 (next):** Notes, Translate, full settings (theme, languages), download/upload and polish.
+- **Stage 1:** floating overlay window, bubble, Quick Settings tile, app on/off, synced state, running notification, permission/setup screen, crash log, browser tabs/bookmarks, media pause, RAM/cache handling.
+- **Stage 2 (current):** Notes, Translate, URL visit box on Floating Home, Download/Upload, app theme (Dark / Light / System) synced with page appearance, full settings (bookmarks, homepage, languages, theme, clear cache), polish.
 
-## Download / install (Stage 1)
+## Download / install (Stage 2)
 
 1. Open **Releases** on the right side of the repository.
 2. Download the latest `Floating-<version>-build-<run>.apk`.
@@ -15,7 +15,7 @@ A lightweight personal floating browser for Android, built in native Kotlin with
 
 CI only proves that the Gradle build succeeded. It does not install or test the APK on a device; please test on your Redmi 15 4G (Android 16 / HyperOS 3) and report issues.
 
-## What is in Stage 1
+## What is in Floating (Stage 1 + Stage 2)
 
 ### Floating window
 - Own overlay window (`TYPE_APPLICATION_OVERLAY`), because HyperOS floating window is not supported on this phone.
@@ -25,7 +25,9 @@ CI only proves that the Gradle build succeeded. It does not install or test the 
 - **Text size:** `Aa` opens A− / A+ (base 80–160%), Auto ON/OFF and Reset. Auto ON scales text with window width inside a controlled ±12% range (5% steps), so resizing never makes text jump dramatically.
 - Minimize (`—`) turns the window into a draggable circular bubble (`F`); tap the bubble to restore.
 - Close (`✕`) turns the whole feature off and stops the service.
-- Mode switch: **Browser | Notes | Translate**. Notes/Translate are Stage 2 placeholders in this build; switching to them pauses browser media.
+- Mode switch: **Browser | Notes | Translate**. Browser media pauses when you switch away to Notes or Translate; returning resumes it. Browser toolbar/tab strip hide outside Browser mode.
+- **Notes:** up to 5 notes with title + body, auto-save while typing, delete, and blank-note cleanup. Notes are stored locally in app prefs.
+- **Translate:** Google Translate runs inside the Translate tab (no API key), with a language label, Swap and Reload buttons. Source/target languages are chosen in the main app settings. Switching away pauses its audio.
 
 ### Keyboard rule
 - Keyboard works in overlay inputs (the overlay window is focusable and uses `adjustResize`).
@@ -46,21 +48,35 @@ CI only proves that the Gradle build succeeded. It does not install or test the 
 
 ### Browser
 - Multiple tabs (up to 8), compact tab strip with per-tab close, new tab, back/forward/reload/home, desktop mode per tab.
-- Start page is the built-in **Floating Home** bookmark page (dark theme, visible even before network loads); a custom homepage URL can be set in the main app, leave it empty to use the bookmark page. Bookmarks are added/deleted/set-home from the main app.
+- Start page is the built-in **Floating Home** bookmark page (follows the app theme, visible offline); a custom homepage URL can be set in the main app, leave it empty to use the bookmark page. Bookmarks are added/deleted/set-home from the main app.
+- On Floating Home, after the bookmark cards there is a **Visit a URL** box: type a domain or full URL (https:// is added automatically for bare domains) and tap **Go** to open it in the same tab.
 - While the floating window is ON, **every open tab keeps its own WebView loaded**. Switching tabs only changes visibility and pauses media in the hidden tab; nothing is destroyed or reloaded. There is still no session restore after the service is stopped/restarted (by design).
 - Cookies, logins and site storage are kept (CookieManager + DOM storage). Tabs are not persisted across restarts.
 - If a page fails to load, a visible error card with detail + **Retry** appears instead of an unexplained black area.
 - Links with non-`http/https/about` schemes (`intent://`, `market://`, `fb://`, `whatsapp://`, `mailto:`, `tel:` etc.) are blocked so websites cannot launch external apps.
 - Google sign-in inside WebView is blocked by Google itself. This app does **not** spoof or bypass it. Guest YouTube browsing works (default homepage `https://www.youtube.com/`).
 - Fullscreen video opens inside the floating window's own bounds (a full-size layer inside the overlay) with an **Exit fullscreen** button, not as a separate activity or external player.
-- Downloads show a placeholder message in Stage 1; download/upload handling arrives in Stage 2.
+- **Download:** direct `http/https` file links go to Android's DownloadManager; the file is saved in the public Downloads folder on Android 10+ (app-specific Downloads folder on older supported versions) and a completion notification is shown. `blob:`/`data:` links are not supported yet.
+- **Upload:** web pages with `<input type="file">` open the Android system file picker (single or multiple files as requested by the page); the chosen file URI is passed back to the WebView. No storage permission is needed.
+
+### Appearance / theme
+- Main app has an **Appearance** card with **System**, **Dark** and **Light** (theme control lives only in the main app, not in the floating window).
+- Changing the theme re-themes the main app, floating window chrome, Notes, Translate's toolbar, and the built-in Floating Home page.
+- Web pages get a best-effort browser-page appearance sync: Chromium algorithmic darkening is allowed in Dark mode and disabled in Light mode (API 33+; legacy force-dark on API 29–32). Sites with their own theme control may still follow their own CSS.
+- System mode follows the Android dark theme and switches live when the system theme changes.
+
+### Settings (main app)
+- **Bookmarks & homepage:** add/delete bookmarks, set a bookmark as homepage, or enter an optional custom homepage URL (blank = Floating Home).
+- **Translate languages:** source (Auto + languages) and target language selectors; changing them refreshes the Translate tab.
+- **Appearance:** Dark / Light / System.
+- **Clear cache (login thakbe):** clears WebView cache while keeping cookies/logins.
 
 ### Media pause
 Media is paused (JS pauses `<video>/<audio>`, then `WebView.onPause()` + `pauseTimers()`) when:
 - minimized to the bubble,
-- switching from Browser to Notes or Translate,
+- switching from Browser to Notes or Translate (Translate audio also pauses when leaving Translate or minimizing/screen-off),
 - the screen turns off (`ACTION_SCREEN_OFF`).
-It resumes when returning to Browser in the visible window with the screen on.
+It resumes when returning to Browser/Translate in the visible window with the screen on.
 
 ### RAM / cache
 - All open tabs keep a WebView while floating window is ON (as requested). More open tabs means more RAM use, so close unneeded tabs to free memory.
@@ -89,10 +105,14 @@ The unique icon lives at `assets/app_icon.png` (1024×1024). `tools/generate_ico
 ## Project layout
 
 - `app/src/main/java/com/arafat125ar/floating/`
-  - `MainActivity.kt` — setup screen, app toggle, bookmarks/homepage, crash log card
-  - `FloatingService.kt` — foreground service, overlay window/bubble, geometry, keyboard rules, media pause
-  - `BrowserController.kt` — tabs (one live WebView per tab), WebViewClient/ChromeClient, bookmark home, text zoom, fullscreen video, cache
-  - `FloatingController.kt` — single source of truth for state, start/stop, tile refresh
+  - `MainActivity.kt` — setup screen, app toggle, appearance, languages, bookmarks/homepage, cache, crash log
+  - `FloatingService.kt` — foreground service, overlay window/bubble, geometry, keyboard rules, mode switching, theme sync, media pause
+  - `BrowserController.kt` — tabs (one live WebView per tab), bookmark home + URL box, text zoom, fullscreen video, download/upload, cache, theme refresh
+  - `NotesStore.kt`, `NotesController.kt` — local notes (max 5), auto-save
+  - `TranslateController.kt`, `Languages.kt` — embedded Google Translate tab + language list
+  - `FilePickerActivity.kt` — transparent system file-picker trampoline for WebView uploads
+  - `WebAppearance.kt` — best-effort WebView dark/light page sync
+  - `FloatingController.kt` — single source of truth for state, start/stop, tile refresh, live settings refresh
   - `FloatingTileService.kt` — Quick Settings tile
   - `SettingsStore.kt`, `OverlayGeometry.kt`, `CrashLogger.kt`, `FloatingApp.kt`, `Ui.kt`
 - `.github/workflows/android.yml` — CI build, signing bootstrap, GitHub Release

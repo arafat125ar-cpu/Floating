@@ -1,6 +1,7 @@
 package com.arafat125ar.floating
 
 import android.content.Context
+import android.content.res.Configuration
 import android.util.Base64
 import java.net.URI
 
@@ -112,20 +113,41 @@ object SettingsStore {
     }
 
     fun sourceLang(context: Context): String =
-        prefs(context).getString(KEY_SOURCE_LANG, DEFAULT_SOURCE_LANG) ?: DEFAULT_SOURCE_LANG
+        Languages.normalizeSource(prefs(context).getString(KEY_SOURCE_LANG, DEFAULT_SOURCE_LANG))
 
     fun targetLang(context: Context): String =
-        prefs(context).getString(KEY_TARGET_LANG, DEFAULT_TARGET_LANG) ?: DEFAULT_TARGET_LANG
+        Languages.normalizeTarget(prefs(context).getString(KEY_TARGET_LANG, DEFAULT_TARGET_LANG))
 
     fun setLanguages(context: Context, source: String, target: String) {
         prefs(context).edit()
-            .putString(KEY_SOURCE_LANG, source)
-            .putString(KEY_TARGET_LANG, target)
+            .putString(KEY_SOURCE_LANG, Languages.normalizeSource(source))
+            .putString(KEY_TARGET_LANG, Languages.normalizeTarget(target))
             .apply()
     }
 
-    fun theme(context: Context): String =
-        prefs(context).getString(KEY_THEME, THEME_SYSTEM) ?: THEME_SYSTEM
+    fun swapLanguages(context: Context) {
+        val source = sourceLang(context)
+        val target = targetLang(context)
+        if (source == Languages.AUTO) {
+            setLanguages(context, target, Languages.fallbackTargetDifferentFrom(target))
+        } else {
+            setLanguages(context, target, source)
+        }
+    }
+
+    fun theme(context: Context): String {
+        val value = prefs(context).getString(KEY_THEME, THEME_SYSTEM) ?: THEME_SYSTEM
+        return if (value == THEME_DARK || value == THEME_LIGHT || value == THEME_SYSTEM) value else THEME_SYSTEM
+    }
+
+    fun effectiveDark(context: Context): Boolean {
+        return when (theme(context)) {
+            THEME_DARK -> true
+            THEME_LIGHT -> false
+            else -> (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+                Configuration.UI_MODE_NIGHT_YES
+        }
+    }
 
     fun setTheme(context: Context, theme: String) {
         prefs(context).edit().putString(KEY_THEME, theme).apply()

@@ -10,21 +10,26 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.text.InputType
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowInsetsController
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 
@@ -46,6 +51,10 @@ class MainActivity : Activity() {
     private lateinit var bookmarkTitle: EditText
     private lateinit var bookmarkUrl: EditText
     private lateinit var crashInfo: TextView
+    private lateinit var sourceSpinner: Spinner
+    private lateinit var targetSpinner: Spinner
+    private var suppressLanguageEvents = false
+    private var appliedDark = true
     private var receiverRegistered = false
 
     private val stateReceiver = object : BroadcastReceiver() {
@@ -59,6 +68,8 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         CrashLogger.install(applicationContext)
+        appliedDark = SettingsStore.effectiveDark(this)
+        Palette.applyTheme(appliedDark)
 
         val root = FrameLayout(this).apply { setBackgroundColor(Palette.BG) }
         val scroll = ScrollView(this).apply {
@@ -119,15 +130,29 @@ class MainActivity : Activity() {
         try {
             window.statusBarColor = Palette.BG
             window.navigationBarColor = Palette.BG
+            val lightBars = !Palette.isDark
             if (Build.VERSION.SDK_INT >= 30) {
+                val appearance = if (lightBars) {
+                    WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                        WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                } else {
+                    0
+                }
                 window.decorView.windowInsetsController?.setSystemBarsAppearance(
-                    0,
+                    appearance,
                     WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
                         WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
                 )
             } else {
                 @Suppress("DEPRECATION")
-                window.decorView.systemUiVisibility = 0
+                val flags = if (lightBars) {
+                    View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or
+                        (if (Build.VERSION.SDK_INT >= 27) View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR else 0)
+                } else {
+                    0
+                }
+                @Suppress("DEPRECATION")
+                window.decorView.systemUiVisibility = flags
             }
         } catch (t: Throwable) {
             CrashLogger.log(this, "MainActivity.configureSystemBars", t)
@@ -148,7 +173,7 @@ class MainActivity : Activity() {
             makeText("Floating", 28f, Palette.TEXT, bold = true),
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         )
-        val stage = makeText("STAGE 1", 10f, Palette.MINT, bold = true).apply {
+        val stage = makeText("STAGE 2", 10f, Palette.MINT, bold = true).apply {
             gravity = Gravity.CENTER
             background = roundedBg(Palette.SURFACE_2, 8f, Palette.STROKE, 1f)
             setPadding(dp(8), dp(4), dp(8), dp(4))
@@ -221,6 +246,118 @@ class MainActivity : Activity() {
             }
         )
         addSpaced(permCard, guidanceButtons, 10)
+
+        // Appearance card.
+        val appearanceCard = card()
+        content.addView(appearanceCard)
+        cardTitle(appearanceCard, "Appearance")
+        appearanceCard.addView(
+            makeText(
+                "App theme (dark / light / system). Browsing page o best-effort sync hobe.",
+                12f,
+                Palette.MUTED
+            )
+        )
+        val themeRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        val currentTheme = SettingsStore.theme(this)
+        val themeOptions = listOf(
+            SettingsStore.THEME_SYSTEM to "System",
+            SettingsStore.THEME_DARK to "Dark",
+            SettingsStore.THEME_LIGHT to "Light"
+        )
+        for ((index, option) in themeOptions.withIndex()) {
+            val value = option.first
+            val label = option.second
+            val selected = currentTheme == value
+            val btn = if (selected) primaryButton(label) else secondaryButton(label)
+            btn.setOnClickListener {
+                if (SettingsStore.theme(this@MainActivity) != value) {
+                    SettingsStore.setTheme(this@MainActivity, value)
+                    val dark = SettingsStore.effectiveDark(this@MainActivity)
+                    appliedDark = dark
+                    Palette.applyTheme(dark)
+                    FloatingController.refreshRunning(this@MainActivity)
+                    toast("Theme: $label")
+                    recreate()
+                }
+            }
+            themeRow.addView(
+                btn,
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    setMargins(
+                        if (index == 0) 0 else dp(4),
+                        0,
+                        if (index == 2) 0 else dp(4),
+                        0
+                    )
+                }
+            )
+        }
+        addSpaced(appearanceCard, themeRow, 10)
+
+        // Translate languages card.
+        val langCard = card()
+        content.addView(langCard)
+        cardTitle(langCard, "Translate languages")
+        langCard.addView(
+            makeText("Source ar target language — Translate tab e use hobe.", 12f, Palette.MUTED)
+        )
+        sourceSpinner = makeLanguageSpinner(Languages.source.map { it.name })
+        targetSpinner = makeLanguageSpinner(Languages.target.map { it.name })
+        val sourceCodes = Languages.source.map { it.code }
+        val targetCodes = Languages.target.map { it.code }
+        sourceSpinner.setSelection(
+            sourceCodes.indexOf(SettingsStore.sourceLang(this)).coerceAtLeast(0),
+            false
+        )
+        targetSpinner.setSelection(
+            targetCodes.indexOf(SettingsStore.targetLang(this)).coerceAtLeast(0),
+            false
+        )
+        sourceSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                if (suppressLanguageEvents) return
+                val source = sourceCodes[position]
+                var target = SettingsStore.targetLang(this@MainActivity)
+                if (source != Languages.AUTO && source == target) {
+                    target = Languages.fallbackTargetDifferentFrom(source)
+                    val targetIndex = targetCodes.indexOf(target)
+                    if (targetIndex >= 0) {
+                        suppressLanguageEvents = true
+                        targetSpinner.setSelection(targetIndex, false)
+                        suppressLanguageEvents = false
+                    }
+                }
+                SettingsStore.setLanguages(this@MainActivity, source, target)
+                FloatingController.refreshRunning(this@MainActivity)
+            }
+
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
+        targetSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                if (suppressLanguageEvents) return
+                val target = targetCodes[position]
+                var source = SettingsStore.sourceLang(this@MainActivity)
+                if (source != Languages.AUTO && source == target) {
+                    source = Languages.AUTO
+                    val sourceIndex = sourceCodes.indexOf(source)
+                    if (sourceIndex >= 0) {
+                        suppressLanguageEvents = true
+                        sourceSpinner.setSelection(sourceIndex, false)
+                        suppressLanguageEvents = false
+                    }
+                }
+                SettingsStore.setLanguages(this@MainActivity, source, target)
+                FloatingController.refreshRunning(this@MainActivity)
+            }
+
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
+        addLanguageRow(langCard, "Source", sourceSpinner, 12)
+        addLanguageRow(langCard, "Target", targetSpinner, 8)
 
         // Browser & bookmarks card.
         val browserCard = card()
@@ -320,7 +457,7 @@ class MainActivity : Activity() {
         }
         addSpaced(
             content,
-            makeText("Floating $versionText • Built by GitHub Actions", 11f, Palette.MUTED).apply {
+            makeText("Floating $versionText • Stage 2 • Built by GitHub Actions", 11f, Palette.MUTED).apply {
                 gravity = Gravity.CENTER
             },
             18
@@ -339,6 +476,56 @@ class MainActivity : Activity() {
             background = roundedBg(Palette.SURFACE_2, 10f, Palette.STROKE, 1f)
             setPadding(dp(12), dp(10), dp(12), dp(10))
         }
+    }
+
+    private fun makeLanguageSpinner(labels: List<String>): Spinner {
+        val spinner = Spinner(this)
+        val adapter = object : ArrayAdapter<String>(
+            this@MainActivity,
+            android.R.layout.simple_spinner_item,
+            labels
+        ) {
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+                val tv = (convertView as? TextView) ?: this@MainActivity.makeText("", 14f, Palette.TEXT)
+                tv.text = labels[position]
+                tv.setTextColor(Palette.TEXT)
+                tv.textSize = 14f
+                tv.setPadding(this@MainActivity.dp(12), this@MainActivity.dp(10), this@MainActivity.dp(12), this@MainActivity.dp(10))
+                tv.maxLines = 1
+                tv.ellipsize = TextUtils.TruncateAt.END
+                return tv
+            }
+
+            override fun getDropDownView(position: Int, convertView: View?, parent: ViewGroup): View {
+                val tv = (convertView as? TextView) ?: this@MainActivity.makeText("", 14f, Palette.TEXT)
+                tv.text = labels[position]
+                tv.setTextColor(Palette.TEXT)
+                tv.textSize = 14f
+                tv.setPadding(this@MainActivity.dp(14), this@MainActivity.dp(11), this@MainActivity.dp(14), this@MainActivity.dp(11))
+                tv.setBackgroundColor(Palette.SURFACE)
+                return tv
+            }
+        }
+        spinner.adapter = adapter
+        spinner.background = roundedBg(Palette.SURFACE_2, 10f, Palette.STROKE, 1f)
+        spinner.setPopupBackgroundDrawable(roundedBg(Palette.SURFACE, 10f, Palette.STROKE, 1f))
+        return spinner
+    }
+
+    private fun addLanguageRow(parent: LinearLayout, label: String, spinner: Spinner, topDp: Int) {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        row.addView(
+            makeText(label, 12f, Palette.MUTED, bold = true),
+            LinearLayout.LayoutParams(dp(64), LinearLayout.LayoutParams.WRAP_CONTENT)
+        )
+        row.addView(
+            spinner,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        addSpaced(parent, row, topDp)
     }
 
     private fun addSpaced(
@@ -508,6 +695,7 @@ class MainActivity : Activity() {
         if (raw.isEmpty()) {
             SettingsStore.setHomepage(this, "")
             homeInput.setText("")
+            FloatingController.refreshRunning(this)
             toast("Bookmark homepage set hoyeche")
             return
         }
@@ -518,6 +706,7 @@ class MainActivity : Activity() {
         }
         SettingsStore.setHomepage(this, url)
         homeInput.setText(url)
+        FloatingController.refreshRunning(this)
         toast("Homepage save hoyeche")
     }
 
@@ -534,6 +723,7 @@ class MainActivity : Activity() {
         bookmarkTitle.setText("")
         bookmarkUrl.setText("")
         renderBookmarks()
+        FloatingController.refreshRunning(this)
         toast("Bookmark add hoyeche")
     }
 
@@ -570,6 +760,7 @@ class MainActivity : Activity() {
                 setOnClickListener {
                     SettingsStore.setHomepage(this@MainActivity, bm.url)
                     homeInput.setText(bm.url)
+                    FloatingController.refreshRunning(this@MainActivity)
                     toast("Homepage set: ${bm.title}")
                 }
             }
@@ -577,6 +768,7 @@ class MainActivity : Activity() {
                 setOnClickListener {
                     SettingsStore.removeBookmark(this@MainActivity, bm)
                     renderBookmarks()
+                    FloatingController.refreshRunning(this@MainActivity)
                     toast("Bookmark delete hoyeche")
                 }
             }
@@ -648,9 +840,26 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        val dark = SettingsStore.effectiveDark(this)
+        if (dark != appliedDark) {
+            appliedDark = dark
+            Palette.applyTheme(dark)
+            recreate()
+            return
+        }
         updateWindowStateUi()
         refreshPermissionUi()
         refreshCrashInfo()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val dark = SettingsStore.effectiveDark(this)
+        if (dark != appliedDark) {
+            appliedDark = dark
+            Palette.applyTheme(dark)
+            recreate()
+        }
     }
 
     override fun onStop() {

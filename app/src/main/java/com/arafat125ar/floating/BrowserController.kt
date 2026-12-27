@@ -1,9 +1,12 @@
 package com.arafat125ar.floating
 
 import android.annotation.SuppressLint
+import android.app.DownloadManager
+import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.Color
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
@@ -11,6 +14,8 @@ import android.webkit.CookieManager
 import android.webkit.DownloadListener
 import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.URLUtil
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -297,6 +302,38 @@ class BrowserController(
         return effectiveTextZoom()
     }
 
+    /** Re-applies the app's dark/light theme to every live WebView (pages reload best-effort). */
+    fun refreshTheme() {
+        val snapshot = webViews.entries.map { it.key to it.value }
+        for ((id, wv) in snapshot) {
+            WebAppearance.apply(wv, Palette.isDark)
+            val tab = tabs.firstOrNull { it.id == id } ?: continue
+            try {
+                if (tab.home) {
+                    loadHome(wv)
+                } else {
+                    wv.reload()
+                }
+            } catch (t: Throwable) {
+                CrashLogger.log(service, "BrowserController.refreshTheme", t)
+            }
+        }
+    }
+
+    /** Reloads built-in Floating Home tabs so bookmark changes appear immediately. */
+    fun refreshHomePages() {
+        for ((id, wv) in webViews) {
+            val tab = tabs.firstOrNull { it.id == id } ?: continue
+            if (tab.home) {
+                try {
+                    loadHome(wv)
+                } catch (t: Throwable) {
+                    CrashLogger.log(service, "BrowserController.refreshHomePages", t)
+                }
+            }
+        }
+    }
+
     fun pausePlayback() {
         if (paused) return
         paused = true
@@ -368,6 +405,7 @@ class BrowserController(
 
     fun destroy() {
         destroyed = true
+        UploadBridge.cancel()
         exitFullscreen()
         for (id in webViews.keys.toList()) destroyTabWebView(id)
         webViews.clear()
@@ -459,34 +497,77 @@ class BrowserController(
                 )
             }
         }
+        val dark = Palette.isDark
+        val pageBg = hexColor(Palette.BG)
+        val cardBg = hexColor(Palette.SURFACE)
+        val inputBg = hexColor(Palette.SURFACE_2)
+        val stroke = hexColor(Palette.STROKE)
+        val text = hexColor(Palette.TEXT)
+        val muted = hexColor(Palette.MUTED)
+        val accent = hexColor(Palette.ACCENT)
+        val host = hexColor(Palette.MINT)
+        val scheme = if (dark) "dark" else "light"
         return """
             <!doctype html>
             <html><head>
             <meta charset="utf-8">
             <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5">
-            <meta name="color-scheme" content="dark">
+            <meta name="color-scheme" content="$scheme">
             <style>
               * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-              html, body { margin: 0; padding: 0; background: #0f1320; color: #eaf0ff; font-family: -apple-system, Roboto, sans-serif; }
+              html, body { margin: 0; padding: 0; background: $pageBg; color: $text; font-family: -apple-system, Roboto, sans-serif; }
               body { padding: 16px 14px 24px; }
               .title { font-size: 1.35rem; font-weight: 700; letter-spacing: 0.2px; }
-              .sub { margin-top: 4px; font-size: 0.78rem; color: #93a1c0; }
+              .sub { margin-top: 4px; font-size: 0.78rem; color: $muted; }
               .grid { margin-top: 16px; display: grid; grid-template-columns: repeat(auto-fill, minmax(125px, 1fr)); gap: 10px; }
-              .card { display: block; text-decoration: none; color: #eaf0ff; background: #1b2338; border: 1px solid #2f3b5b; border-radius: 14px; padding: 13px 12px; min-height: 76px; }
-              .card:active { background: #263455; }
+              .card { display: block; text-decoration: none; color: $text; background: $cardBg; border: 1px solid $stroke; border-radius: 14px; padding: 13px 12px; min-height: 76px; }
+              .card:active { opacity: 0.75; }
               .name { font-size: 0.95rem; font-weight: 700; line-height: 1.25; word-break: break-word; }
-              .host { margin-top: 7px; font-size: 0.7rem; color: #8fd9c8; word-break: break-all; }
-              .empty { margin-top: 16px; padding: 16px; border-radius: 14px; background: #1b2338; border: 1px solid #2f3b5b; color: #aab6d3; font-size: 0.85rem; }
-              .foot { margin-top: 18px; font-size: 0.7rem; color: #7f8bab; line-height: 1.45; }
+              .host { margin-top: 7px; font-size: 0.7rem; color: $host; word-break: break-all; }
+              .empty { margin-top: 16px; padding: 16px; border-radius: 14px; background: $cardBg; border: 1px solid $stroke; color: $muted; font-size: 0.85rem; }
+              .section { margin-top: 20px; margin-bottom: 8px; font-size: 0.95rem; font-weight: 700; }
+              .visit { display: flex; gap: 8px; align-items: stretch; }
+              .visit input { flex: 1; min-width: 0; border: 1px solid $stroke; border-radius: 12px; padding: 11px 12px; background: $inputBg; color: $text; font-size: 0.9rem; outline: none; }
+              .visit input::placeholder { color: $muted; }
+              .visit button { border: 0; border-radius: 12px; padding: 0 16px; background: $accent; color: #ffffff; font-size: 0.9rem; font-weight: 700; }
+              .foot { margin-top: 18px; font-size: 0.7rem; color: $muted; line-height: 1.45; }
             </style>
             </head><body>
               <div class="title">Floating Home</div>
               <div class="sub">Bookmarks — tap kore open korun</div>
               <div class="grid">$cards</div>
-              <div class="foot">Bookmark add/remove korte main app khulun. Homepage URL change korte chaile main app e custom URL set korun.</div>
+              <div class="section">Visit a URL</div>
+              <form class="visit" id="visitForm" autocomplete="off">
+                <input id="urlInput" type="text" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="example.com">
+                <button type="submit">Go</button>
+              </form>
+              <div class="foot">Bookmark add/remove ba custom homepage set korte main app khulun.</div>
+              <script>
+                (function () {
+                  var form = document.getElementById('visitForm');
+                  var input = document.getElementById('urlInput');
+                  function go() {
+                    var raw = (input.value || '').trim();
+                    if (!raw) return;
+                    var candidate = raw;
+                    if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(candidate)) candidate = 'https://' + candidate;
+                    try {
+                      var u = new URL(candidate);
+                      if (u.protocol !== 'http:' && u.protocol !== 'https:') { input.value = ''; return; }
+                      window.location.href = u.href;
+                    } catch (e) {
+                      // Invalid URL — keep the text so the user can fix it.
+                    }
+                  }
+                  if (form) form.addEventListener('submit', function (e) { e.preventDefault(); go(); });
+                })();
+              </script>
             </body></html>
         """.trimIndent()
     }
+
+    private fun hexColor(color: Int): String =
+        String.format(Locale.US, "#%06X", color and 0xFFFFFF)
 
     private fun escapeHtml(value: String): String {
         return value
@@ -588,7 +669,7 @@ class BrowserController(
             FrameLayout.LayoutParams.MATCH_PARENT,
             FrameLayout.LayoutParams.MATCH_PARENT
         )
-        wv.setBackgroundColor(Color.rgb(15, 19, 32))
+        wv.setBackgroundColor(Palette.BG)
         wv.isFocusable = true
         wv.isFocusableInTouchMode = true
 
@@ -605,6 +686,7 @@ class BrowserController(
         settings.mediaPlaybackRequiresUserGesture = false
         settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
         settings.cacheMode = WebSettings.LOAD_DEFAULT
+        WebAppearance.apply(wv, Palette.isDark)
 
         if (originalMobileUa == null) {
             originalMobileUa = settings.userAgentString
@@ -731,17 +813,115 @@ class BrowserController(
                 teardownFullscreen()
             }
 
+            override fun onShowFileChooser(
+                view: WebView?,
+                filePathCallback: ValueCallback<Array<Uri>>?,
+                fileChooserParams: WebChromeClient.FileChooserParams?
+            ): Boolean {
+                if (filePathCallback == null) return false
+                if (webViews[tabId] !== view) {
+                    filePathCallback.onReceiveValue(null)
+                    return true
+                }
+                UploadBridge.start(filePathCallback)
+                val pickerIntent = buildFileChooserIntent(fileChooserParams)
+                val trampoline = Intent(service, FilePickerActivity::class.java).apply {
+                    putExtra(FilePickerActivity.EXTRA_PICKER_INTENT, pickerIntent)
+                    addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK or
+                            Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS or
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                }
+                return try {
+                    service.startActivity(trampoline)
+                    true
+                } catch (t: Throwable) {
+                    UploadBridge.cancel()
+                    CrashLogger.log(service, "BrowserController.onShowFileChooser", t)
+                    onToast("File picker khola jayni")
+                    true
+                }
+            }
+
             override fun onPermissionRequest(request: PermissionRequest?) {
                 // Camera/mic/location requests from web pages are not needed for the browser's core use.
                 request?.deny()
             }
         }
 
-        wv.setDownloadListener(DownloadListener { _, _, _, _, _ ->
-            onToast("Download support Stage 2 e asbe")
+        wv.setDownloadListener(DownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
+            startDownload(tabId, url, userAgent, contentDisposition, mimetype)
         })
 
         return wv
+    }
+
+    private fun buildFileChooserIntent(params: WebChromeClient.FileChooserParams?): Intent {
+        val intent = try {
+            params?.createIntent()
+        } catch (_: Throwable) {
+            null
+        } ?: Intent(Intent.ACTION_GET_CONTENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+        }
+        if (params?.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE) {
+            intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        }
+        intent.addCategory(Intent.CATEGORY_OPENABLE)
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        return intent
+    }
+
+    private fun startDownload(
+        tabId: Long,
+        url: String,
+        userAgent: String?,
+        contentDisposition: String?,
+        mimetype: String?
+    ) {
+        try {
+            val uri = Uri.parse(url)
+            val scheme = uri.scheme?.lowercase(Locale.US) ?: ""
+            if (scheme != "http" && scheme != "https") {
+                onToast("Ei link download kora jay na")
+                return
+            }
+            val guessed = URLUtil.guessFileName(url, contentDisposition, mimetype) ?: "download"
+            val filename = guessed.map { ch ->
+                if (ch.code < 32 || ch in "\\/:*?\"<>|") '_' else ch
+            }.joinToString("").trim().trim('.').ifBlank { "download" }
+
+            val manager = service.getSystemService(DownloadManager::class.java)
+            val request = DownloadManager.Request(uri)
+            mimetype?.takeIf { it.isNotBlank() }?.let { request.setMimeType(it) }
+            request.setTitle(filename)
+            request.setDescription("Floating browser download")
+            request.setNotificationVisibility(
+                DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED
+            )
+            request.setAllowedOverMetered(true)
+            request.setAllowedOverRoaming(true)
+            userAgent?.takeIf { it.isNotBlank() }?.let { request.addRequestHeader("User-Agent", it) }
+            val cookie = CookieManager.getInstance().getCookie(url)
+            if (!cookie.isNullOrBlank()) request.addRequestHeader("Cookie", cookie)
+            val referer = webViews[tabId]?.url
+            if (!referer.isNullOrBlank() && referer.startsWith("http")) {
+                request.addRequestHeader("Referer", referer)
+            }
+
+            if (Build.VERSION.SDK_INT >= 29) {
+                request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, filename)
+            } else {
+                request.setDestinationInExternalFilesDir(service, Environment.DIRECTORY_DOWNLOADS, filename)
+            }
+            manager.enqueue(request)
+            onToast("Download shuru: $filename")
+        } catch (t: Throwable) {
+            CrashLogger.log(service, "BrowserController.startDownload", t)
+            onToast("Download shuru kora jayni")
+        }
     }
 
     private fun recoverTab(tabId: Long) {

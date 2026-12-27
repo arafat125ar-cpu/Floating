@@ -11,6 +11,7 @@ import android.webkit.WebView
 object FloatingController {
     const val ACTION_START = "com.arafat125ar.floating.action.START"
     const val ACTION_CLEAR_CACHE = "com.arafat125ar.floating.action.CLEAR_CACHE"
+    const val ACTION_REFRESH = "com.arafat125ar.floating.action.REFRESH"
     const val ACTION_STATE_CHANGED = "com.arafat125ar.floating.action.STATE_CHANGED"
 
     private const val PREFS = "floating_state"
@@ -80,6 +81,19 @@ object FloatingController {
         val app = context.applicationContext
         if (isOn(app) && !FloatingService.isProcessRunning) {
             setState(app, false)
+        }
+    }
+
+    /** Tells a live floating service to pick up theme/language/bookmark changes. Never starts an off service. */
+    fun refreshRunning(context: Context) {
+        val app = context.applicationContext
+        if (!FloatingService.isProcessRunning || !isOn(app)) return
+        try {
+            app.startService(
+                Intent(app, FloatingService::class.java).setAction(ACTION_REFRESH)
+            )
+        } catch (t: Throwable) {
+            CrashLogger.log(app, "FloatingController.refreshRunning", t)
         }
     }
 

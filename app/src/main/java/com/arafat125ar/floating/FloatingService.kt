@@ -69,6 +69,8 @@ class FloatingService : Service() {
     private var bubbleParams: WindowManager.LayoutParams? = null
 
     private var browser: BrowserController? = null
+    private var notes: NotesController? = null
+    private var translate: TranslateController? = null
     private var mode = Mode.BROWSER
     private var minimized = false
     private var screenOn = true
@@ -96,7 +98,17 @@ class FloatingService : Service() {
     private var browserStatusDetail: TextView? = null
     private var browserStatusRetry: TextView? = null
     private val modeButtons = LinkedHashMap<Mode, TextView>()
+    private val topBarButtons = ArrayList<TextView>()
+    private val panelButtons = ArrayList<TextView>()
     private val toolbarButtons = ArrayList<TextView>()
+    private var overlayCard: LinearLayout? = null
+    private var dragHandleView: TextView? = null
+    private var resizeHandleView: TextView? = null
+    private var statusBoxView: LinearLayout? = null
+    private var lastStatusTabId = -1L
+    private var lastStatusLoading = false
+    private var lastStatusError: String? = null
+    private var appliedDark: Boolean = true
 
     private var displayManager: DisplayManager? = null
     private var displayListener: DisplayManager.DisplayListener? = null
@@ -121,6 +133,8 @@ class FloatingService : Service() {
         super.onCreate()
         isProcessRunning = true
         CrashLogger.install(applicationContext)
+        appliedDark = SettingsStore.effectiveDark(this)
+        Palette.applyTheme(appliedDark)
         windowManager = getSystemService(WindowManager::class.java)
         geometry = OverlayGeometry(this)
         screenOn = getSystemService(PowerManager::class.java).isInteractive
@@ -148,6 +162,9 @@ class FloatingService : Service() {
             FloatingController.ACTION_CLEAR_CACHE -> {
                 browser?.clearCache()
             }
+            FloatingController.ACTION_REFRESH -> {
+                refreshFromSettings()
+            }
             FloatingController.ACTION_START -> {
                 if (rootView == null && !minimized) {
                     if (Settings.canDrawOverlays(this)) {
@@ -166,6 +183,7 @@ class FloatingService : Service() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        syncThemeIfNeeded()
         syncOrientation()
     }
 
@@ -183,6 +201,18 @@ class FloatingService : Service() {
 
     override fun onDestroy() {
         isProcessRunning = false
+        try {
+            notes?.destroy()
+        } catch (t: Throwable) {
+            CrashLogger.log(this, "FloatingService.onDestroy.notes", t)
+        }
+        notes = null
+        try {
+            translate?.destroy()
+        } catch (t: Throwable) {
+            CrashLogger.log(this, "FloatingService.onDestroy.translate", t)
+        }
+        translate = null
         try {
             browser?.destroy()
         } catch (t: Throwable) {
@@ -368,6 +398,7 @@ class FloatingService : Service() {
         if (minimized || rootView == null) return
         saveGeometryFromParams()
         browser?.exitFullscreen()
+        notes?.flushPending()
         hideIme()
         val root = rootView
         if (root != null) {
@@ -759,14 +790,17 @@ class FloatingService : Service() {
 
     private fun updateTabStripVisibility() {
         val tabCount = browser?.tabCount ?: 0
-        tabStripScroll?.visibility = if (compactMode || tabCount <= 1) View.GONE else View.VISIBLE
+        tabStripScroll?.visibility =
+            if (mode == Mode.BROWSER && !compactMode && tabCount > 1) View.VISIBLE else View.GONE
     }
 
     private fun refreshTextPanelVisibility() {
-        textPanel?.visibility = if (textPanelOpen && !compactMode) View.VISIBLE else View.GONE
+        textPanel?.visibility =
+            if (mode == Mode.BROWSER && textPanelOpen && !compactMode) View.VISIBLE else View.GONE
     }
 
     private fun toggleTextPanel() {
+        if (mode != Mode.BROWSER) return
         textPanelOpen = !textPanelOpen
         refreshTextPanelVisibility()
         refreshTextZoomUi()
@@ -802,6 +836,9 @@ class FloatingService : Service() {
     private fun handleBrowserStatus(tabId: Long, loading: Boolean, error: String?) {
         val controller = browser ?: return
         if (controller.activeTabId != tabId) return
+        lastStatusTabId = tabId
+        lastStatusLoading = loading
+        lastStatusError = error
         val overlay = browserStatusOverlay ?: return
         val title = browserStatusTitle ?: return
         val detail = browserStatusDetail ?: return
@@ -816,6 +853,8 @@ class FloatingService : Service() {
                 detail.text = error
                 detail.visibility = View.VISIBLE
                 retry.visibility = View.VISIBLE
+                retry.background = roundedBg(Palette.ACCENT, 8f)
+                retry.setTextColor(Color.WHITE)
             }
             loading -> {
                 overlay.visibility = View.VISIBLE
@@ -832,6 +871,53 @@ class FloatingService : Service() {
                 overlay.isClickable = false
             }
         }
+    }
+
+    private fun syncThemeIfNeeded(): Boolean {
+        val dark = SettingsStore.effectiveDark(this)
+        if (dark == appliedDark) return false
+        appliedDark = dark
+        Palette.applyTheme(dark)
+        applyOverlayTheme()
+        return true
+    }
+
+    private fun refreshFromSettings() {
+        syncThemeIfNeeded()
+        browser?.refreshHomePages()
+        translate?.refreshLanguages()
+    }
+
+    private fun applyOverlayTheme() {
+        overlayCard?.background = roundedBg(Palette.OVERLAY, 16f, Palette.STROKE, 1f)
+        dragHandleView?.setTextColor(Palette.MUTED)
+        resizeHandleView?.setTextColor(Palette.MUTED)
+        for (button in topBarButtons) {
+            button.setTextColor(Palette.MUTED)
+            button.background = roundedBg(Palette.OVERLAY_CHIP, 8f)
+        }
+        for (button in panelButtons) {
+            button.setTextColor(Palette.OVERLAY_TEXT)
+            button.background = roundedBg(Palette.OVERLAY_CHIP, 6f)
+        }
+        textZoomLabel?.setTextColor(Palette.MUTED)
+        for (button in toolbarButtons) {
+            button.setTextColor(Palette.OVERLAY_TEXT)
+            button.background = roundedBg(Palette.OVERLAY_CHIP, 6f)
+        }
+        statusBoxView?.background = roundedBg(Palette.SURFACE, 12f, Palette.STROKE, 1f)
+        browserStatusTitle?.setTextColor(if (lastStatusError != null) Palette.WARN else Palette.OVERLAY_TEXT)
+        browserStatusDetail?.setTextColor(Palette.MUTED)
+        browserStatusRetry?.background = roundedBg(Palette.ACCENT, 8f)
+        browserStatusRetry?.setTextColor(Color.WHITE)
+        fullscreenExit?.setTextColor(Color.WHITE)
+        fullscreenExit?.background = roundedBg(0xCC000000.toInt(), 10f, 0x66FFFFFF, 1f)
+        refreshModeButtons()
+        refreshTabs()
+        refreshTextZoomUi()
+        notes?.refreshTheme()
+        translate?.refreshTheme()
+        browser?.refreshTheme()
     }
 
     private fun registerScreenReceiver() {
@@ -857,6 +943,8 @@ class FloatingService : Service() {
 
     private fun buildRoot(): FrameLayout {
         modeButtons.clear()
+        topBarButtons.clear()
+        panelButtons.clear()
         toolbarButtons.clear()
 
         val root = FrameLayout(this)
@@ -864,6 +952,7 @@ class FloatingService : Service() {
             orientation = LinearLayout.VERTICAL
             background = roundedBg(Palette.OVERLAY, 16f, Palette.STROKE, 1f)
         }
+        overlayCard = card
         root.addView(
             card,
             FrameLayout.LayoutParams(
@@ -884,6 +973,7 @@ class FloatingService : Service() {
             gravity = Gravity.CENTER
             contentDescription = "Move window"
         }
+        dragHandleView = dragHandle
         attachDrag(dragHandle)
         topBar.addView(dragHandle, LinearLayout.LayoutParams(dp(24), LinearLayout.LayoutParams.MATCH_PARENT))
 
@@ -921,6 +1011,9 @@ class FloatingService : Service() {
         val closeBtn = makeTopButton("✕", "Close floating window").apply {
             setOnClickListener { closeWindow() }
         }
+        topBarButtons.add(textBtn)
+        topBarButtons.add(minBtn)
+        topBarButtons.add(closeBtn)
         topBar.addView(textBtn, LinearLayout.LayoutParams(dp(28), dp(25)).apply {
             setMargins(dp(1), 0, dp(1), 0)
         })
@@ -948,6 +1041,10 @@ class FloatingService : Service() {
         val plusBtn = makePanelButton("A+").apply { setOnClickListener { adjustTextZoom(10) } }
         autoTextButton = makePanelButton("Auto ON").apply { setOnClickListener { toggleAutoTextZoom() } }
         val resetBtn = makePanelButton("Reset").apply { setOnClickListener { resetTextZoom() } }
+        panelButtons.add(minusBtn)
+        panelButtons.add(plusBtn)
+        panelButtons.add(autoTextButton)
+        panelButtons.add(resetBtn)
         panel.addView(minusBtn, LinearLayout.LayoutParams(0, dp(23), 0.9f).apply { setMargins(dp(1), 0, dp(1), 0) })
         panel.addView(textZoomLabel, LinearLayout.LayoutParams(0, dp(23), 1.05f))
         panel.addView(plusBtn, LinearLayout.LayoutParams(0, dp(23), 0.9f).apply { setMargins(dp(1), 0, dp(1), 0) })
@@ -1027,9 +1124,10 @@ class FloatingService : Service() {
         val statusBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            background = roundedBg(0xEE1A1D24.toInt(), 12f, Palette.STROKE, 1f)
+            background = roundedBg(Palette.SURFACE, 12f, Palette.STROKE, 1f)
             setPadding(dp(14), dp(10), dp(14), dp(10))
         }
+        statusBoxView = statusBox
         val statusTitle = makeText("Loading…", 12f, Palette.OVERLAY_TEXT, bold = true).apply {
             gravity = Gravity.CENTER
         }
@@ -1074,13 +1172,27 @@ class FloatingService : Service() {
         webContainer = webBox
         host.addView(bArea)
 
-        val nArea = makePlaceholder("Notes", "Notes feature Stage 2 te asbe — ekhon media pause thakbe.")
-        val tArea = makePlaceholder("Translate", "Translator Stage 2 te asbe — ekhon media pause thakbe.")
+        val nArea = FrameLayout(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            visibility = View.GONE
+        }
+        val tArea = FrameLayout(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            visibility = View.GONE
+        }
         notesArea = nArea
         translateArea = tArea
         host.addView(nArea)
         host.addView(tArea)
         card.addView(host)
+        notes = NotesController(this, nArea)
+        translate = TranslateController(this, tArea)
 
         // Resize handle (below fullscreen layer in z-order once fullscreen is added last).
         val resize = makeText("◢", 14f, Palette.MUTED, bold = true).apply {
@@ -1088,6 +1200,7 @@ class FloatingService : Service() {
             setPadding(dp(3), dp(3), dp(3), dp(3))
             contentDescription = "Resize window"
         }
+        resizeHandleView = resize
         root.addView(
             resize,
             FrameLayout.LayoutParams(dp(28), dp(28), Gravity.BOTTOM or Gravity.END)
@@ -1178,38 +1291,6 @@ class FloatingService : Service() {
         }
     }
 
-    private fun makePlaceholder(title: String, subtitle: String): FrameLayout {
-        val box = FrameLayout(this).apply {
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
-            visibility = View.GONE
-        }
-        val inner = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            background = roundedBg(Palette.SURFACE, 14f, Palette.STROKE, 1f)
-            setPadding(dp(20), dp(20), dp(20), dp(20))
-        }
-        inner.addView(makeText(title, 20f, Palette.OVERLAY_TEXT, bold = true).apply {
-            gravity = Gravity.CENTER
-        })
-        inner.addView(makeText(subtitle, 13f, Palette.MUTED).apply {
-            gravity = Gravity.CENTER
-            setPadding(0, dp(8), 0, 0)
-        })
-        box.addView(
-            inner,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.CENTER
-            ).apply { setMargins(dp(20), dp(20), dp(20), dp(20)) }
-        )
-        return box
-    }
-
     private fun refreshTabs() {
         val strip = tabStrip ?: return
         val controller = browser ?: return
@@ -1274,26 +1355,36 @@ class FloatingService : Service() {
     }
 
     private fun refreshModeAreas() {
-        browserArea?.visibility = if (mode == Mode.BROWSER) View.VISIBLE else View.GONE
+        val browserMode = mode == Mode.BROWSER
+        browserArea?.visibility = if (browserMode) View.VISIBLE else View.GONE
         notesArea?.visibility = if (mode == Mode.NOTES) View.VISIBLE else View.GONE
         translateArea?.visibility = if (mode == Mode.TRANSLATE) View.VISIBLE else View.GONE
+        toolbarRow?.visibility = if (browserMode) View.VISIBLE else View.GONE
+        updateTabStripVisibility()
+        refreshTextPanelVisibility()
     }
 
     private fun setMode(newMode: Mode) {
         if (mode == newMode) return
-        if (mode == Mode.BROWSER && newMode != Mode.BROWSER) {
+        val oldMode = mode
+        if (oldMode == Mode.BROWSER && newMode != Mode.BROWSER) {
             browser?.exitFullscreen()
         }
+        if (oldMode == Mode.NOTES) notes?.onHidden()
+        if (oldMode == Mode.TRANSLATE) translate?.onHidden()
+        hideIme()
         mode = newMode
         refreshModeButtons()
         refreshModeAreas()
+        if (newMode == Mode.NOTES) notes?.onShown()
+        if (newMode == Mode.TRANSLATE) translate?.onShown()
         updatePlaybackState()
     }
 
     private fun updatePlaybackState() {
-        val controller = browser ?: return
-        val shouldPlay = !minimized && screenOn && mode == Mode.BROWSER
-        if (shouldPlay) controller.resumePlayback() else controller.pausePlayback()
+        val browserShouldPlay = !minimized && screenOn && mode == Mode.BROWSER
+        browser?.let { if (browserShouldPlay) it.resumePlayback() else it.pausePlayback() }
+        translate?.setActive(!minimized && screenOn && mode == Mode.TRANSLATE)
     }
 
     private fun closeWindow() {

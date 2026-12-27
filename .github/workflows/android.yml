@@ -130,7 +130,7 @@ jobs:
         run: |
           set -euo pipefail
           cat > release-notes.md <<EOF
-          Floating $VERSION — Stage 1 — build $GITHUB_RUN_NUMBER
+          Floating $VERSION — Stage 2 — build $GITHUB_RUN_NUMBER
 
           Signed release APK built by GitHub Actions.
 

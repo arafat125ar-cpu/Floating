@@ -9,22 +9,79 @@ import android.widget.LinearLayout
 import android.widget.TextView
 
 object Palette {
-    const val BG = 0xFF0F1115.toInt()
-    const val SURFACE = 0xFF1A1D24.toInt()
-    const val SURFACE_2 = 0xFF232733.toInt()
-    const val STROKE = 0xFF2E3444.toInt()
-    const val TEXT = 0xFFF4F6FB.toInt()
-    const val MUTED = 0xFF9AA3B2.toInt()
-    const val ACCENT = 0xFF4F8CFF.toInt()
-    const val MINT = 0xFF37D6B0.toInt()
-    const val DANGER = 0xFFFF5C6C.toInt()
-    const val WARN = 0xFFFFB84D.toInt()
-    const val OK = 0xFF42D392.toInt()
-    const val OVERLAY = 0xF2121622.toInt()
-    const val OVERLAY_BAR = 0xFF1B2133.toInt()
-    const val OVERLAY_CHIP = 0xFF283149.toInt()
-    const val OVERLAY_TEXT = 0xFFEAF0FF.toInt()
-    const val CARD = 0xFF171B24.toInt()
+    var BG = 0xFF0F1115.toInt()
+        private set
+    var SURFACE = 0xFF1A1D24.toInt()
+        private set
+    var SURFACE_2 = 0xFF232733.toInt()
+        private set
+    var STROKE = 0xFF2E3444.toInt()
+        private set
+    var TEXT = 0xFFF4F6FB.toInt()
+        private set
+    var MUTED = 0xFF9AA3B2.toInt()
+        private set
+    var ACCENT = 0xFF4F8CFF.toInt()
+        private set
+    var MINT = 0xFF37D6B0.toInt()
+        private set
+    var DANGER = 0xFFFF5C6C.toInt()
+        private set
+    var WARN = 0xFFFFB84D.toInt()
+        private set
+    var OK = 0xFF42D392.toInt()
+        private set
+    var OVERLAY = 0xF2121622.toInt()
+        private set
+    var OVERLAY_BAR = 0xFF1B2133.toInt()
+        private set
+    var OVERLAY_CHIP = 0xFF283149.toInt()
+        private set
+    var OVERLAY_TEXT = 0xFFEAF0FF.toInt()
+        private set
+    var CARD = 0xFF171B24.toInt()
+        private set
+    var isDark: Boolean = true
+        private set
+
+    fun applyTheme(dark: Boolean) {
+        isDark = dark
+        if (dark) {
+            BG = 0xFF0F1115.toInt()
+            SURFACE = 0xFF1A1D24.toInt()
+            SURFACE_2 = 0xFF232733.toInt()
+            STROKE = 0xFF2E3444.toInt()
+            TEXT = 0xFFF4F6FB.toInt()
+            MUTED = 0xFF9AA3B2.toInt()
+            ACCENT = 0xFF4F8CFF.toInt()
+            MINT = 0xFF37D6B0.toInt()
+            DANGER = 0xFFFF5C6C.toInt()
+            WARN = 0xFFFFB84D.toInt()
+            OK = 0xFF42D392.toInt()
+            OVERLAY = 0xF2121622.toInt()
+            OVERLAY_BAR = 0xFF1B2133.toInt()
+            OVERLAY_CHIP = 0xFF283149.toInt()
+            OVERLAY_TEXT = 0xFFEAF0FF.toInt()
+            CARD = 0xFF171B24.toInt()
+        } else {
+            BG = 0xFFF4F6FB.toInt()
+            SURFACE = 0xFFFFFFFF.toInt()
+            SURFACE_2 = 0xFFE9EEF7.toInt()
+            STROKE = 0xFFD3DBEA.toInt()
+            TEXT = 0xFF141A26.toInt()
+            MUTED = 0xFF5D687B.toInt()
+            ACCENT = 0xFF2F6FE4.toInt()
+            MINT = 0xFF0F9A82.toInt()
+            DANGER = 0xFFD9364A.toInt()
+            WARN = 0xFFB36A00.toInt()
+            OK = 0xFF12805C.toInt()
+            OVERLAY = 0xF7FFFFFF.toInt()
+            OVERLAY_BAR = 0xFFFFFFFF.toInt()
+            OVERLAY_CHIP = 0xFFE6EDF9.toInt()
+            OVERLAY_TEXT = 0xFF162033.toInt()
+            CARD = 0xFFFFFFFF.toInt()
+        }
+    }
 }
 
 fun Context.dp(value: Int): Int = (value * resources.displayMetrics.density + 0.5f).toInt()
