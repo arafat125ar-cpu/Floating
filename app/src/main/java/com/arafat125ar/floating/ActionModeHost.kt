@@ -100,7 +100,7 @@ class ActionModeHost(context: Context) : FrameLayout(context) {
 
     private fun rebuildToolbar(mode: OverlayActionMode) {
         hideToolbar()
-        val menu = mode.menu
+        val menu = mode.actionMenu
         val items = ArrayList<MenuItem>()
         for (i in 0 until menu.size()) {
             val item = menu.getItem(i)
@@ -204,7 +204,7 @@ class ActionModeHost(context: Context) : FrameLayout(context) {
         private val host: ActionModeHost,
         private val context: Context,
         private val callback: ActionMode.Callback,
-        val menu: Menu
+        val actionMenu: Menu
     ) : ActionMode() {
 
         private var finished = false
@@ -216,7 +216,7 @@ class ActionModeHost(context: Context) : FrameLayout(context) {
 
         fun begin(): Boolean {
             val created = try {
-                callback.onCreateActionMode(this, menu)
+                callback.onCreateActionMode(this, actionMenu)
             } catch (t: Throwable) {
                 CrashLogger.log(context, "OverlayActionMode.onCreateActionMode", t)
                 false
@@ -226,7 +226,7 @@ class ActionModeHost(context: Context) : FrameLayout(context) {
                 return false
             }
             try {
-                callback.onPrepareActionMode(this, menu)
+                callback.onPrepareActionMode(this, actionMenu)
             } catch (t: Throwable) {
                 CrashLogger.log(context, "OverlayActionMode.onPrepareActionMode", t)
             }
@@ -285,7 +285,7 @@ class ActionModeHost(context: Context) : FrameLayout(context) {
 
         override fun getCustomView(): View? = customView
 
-        override fun getMenu(): Menu = menu
+        override fun getMenu(): Menu = actionMenu
 
         override fun getMenuInflater(): MenuInflater = MenuInflater(context)
 
@@ -296,7 +296,7 @@ class ActionModeHost(context: Context) : FrameLayout(context) {
         override fun invalidate() {
             if (finished) return
             try {
-                callback.onPrepareActionMode(this, menu)
+                callback.onPrepareActionMode(this, actionMenu)
             } catch (t: Throwable) {
                 CrashLogger.log(context, "OverlayActionMode.invalidate", t)
             }
