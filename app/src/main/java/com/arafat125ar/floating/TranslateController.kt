@@ -85,11 +85,46 @@ class TranslateController(
             SettingsStore.EFFECTIVE_TEXT_ZOOM_MAX
         )
         textZoom = clamped
+        applyChromeMetrics()
         val wv = webView ?: return
         try {
-            wv.settings.textZoom = clamped
+            WebZoom.apply(wv, clamped)
         } catch (t: Throwable) {
             CrashLogger.log(service, "TranslateController.applyTextZoom", t)
+        }
+    }
+
+    private fun dp(baseDp: Int): Int = OverlayScale.px(service, baseDp)
+
+    private fun applyChromeMetrics() {
+        rootView?.setPadding(dp(6), dp(6), dp(6), dp(6))
+        barView?.let { bar ->
+            bar.setPadding(dp(8), dp(2), dp(3), dp(2))
+            (bar.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                lp.height = dp(31)
+                lp.bottomMargin = dp(5)
+                bar.layoutParams = lp
+            }
+        }
+        labelView?.textSize = OverlayScale.sp(10.5f)
+        swapButton?.let { button ->
+            button.textSize = OverlayScale.sp(10f)
+            button.setPadding(dp(8), 0, dp(8), 0)
+            (button.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                lp.height = dp(26)
+                lp.marginStart = dp(4)
+                button.layoutParams = lp
+            }
+        }
+        reloadButton?.let { button ->
+            button.textSize = OverlayScale.sp(10f)
+            button.setPadding(dp(8), 0, dp(8), 0)
+            (button.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                lp.width = dp(30)
+                lp.height = dp(26)
+                lp.marginStart = dp(3)
+                button.layoutParams = lp
+            }
         }
     }
 
@@ -160,7 +195,7 @@ class TranslateController(
         container.removeAllViews()
         val root = LinearLayout(service).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(service.dp(6), service.dp(6), service.dp(6), service.dp(6))
+            setPadding(dp(6), dp(6), dp(6), dp(6))
         }
         rootView = root
 
@@ -168,10 +203,10 @@ class TranslateController(
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = service.roundedBg(Palette.OVERLAY_BAR, 8f, Palette.STROKE, 1f)
-            setPadding(service.dp(8), service.dp(2), service.dp(3), service.dp(2))
+            setPadding(dp(8), dp(2), dp(3), dp(2))
         }
         barView = bar
-        val label = service.makeText("", 10.5f, Palette.OVERLAY_TEXT, bold = true).apply {
+        val label = service.makeText("", OverlayScale.sp(10.5f), Palette.OVERLAY_TEXT, bold = true).apply {
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }
@@ -197,22 +232,22 @@ class TranslateController(
             swap,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
-                service.dp(26)
-            ).apply { marginStart = service.dp(4) }
+                dp(26)
+            ).apply { marginStart = dp(4) }
         )
         bar.addView(
             reload,
             LinearLayout.LayoutParams(
-                service.dp(30),
-                service.dp(26)
-            ).apply { marginStart = service.dp(3) }
+                dp(30),
+                dp(26)
+            ).apply { marginStart = dp(3) }
         )
 
         val wv = WebView(WebAppearance.themedContext(service, Palette.isDark))
         webView = wv
         wv.setBackgroundColor(Palette.BG)
         val settings = wv.settings
-        settings.textZoom = textZoom
+        settings.textZoom = 100
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
         settings.loadsImagesAutomatically = true
@@ -239,6 +274,16 @@ class TranslateController(
                 service.showToast("External app link block kora holo")
                 return true
             }
+
+            override fun onPageCommitVisible(view: WebView?, url: String?) {
+                super.onPageCommitVisible(view, url)
+                if (view != null) WebZoom.apply(view, textZoom)
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                if (view != null) WebZoom.apply(view, textZoom)
+            }
         }
         wv.webChromeClient = object : WebChromeClient() {
             override fun onPermissionRequest(request: PermissionRequest?) {
@@ -250,8 +295,8 @@ class TranslateController(
             bar,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                service.dp(31)
-            ).apply { bottomMargin = service.dp(5) }
+                dp(31)
+            ).apply { bottomMargin = dp(5) }
         )
         root.addView(
             wv,
@@ -268,13 +313,14 @@ class TranslateController(
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
         )
+        applyChromeMetrics()
     }
 
     private fun smallButton(label: String): TextView {
-        return service.makeText(label, 10f, Palette.OVERLAY_TEXT, bold = true).apply {
+        return service.makeText(label, OverlayScale.sp(10f), Palette.OVERLAY_TEXT, bold = true).apply {
             gravity = Gravity.CENTER
             background = service.roundedBg(Palette.OVERLAY_CHIP, 6f, Palette.STROKE, 1f)
-            setPadding(service.dp(8), 0, service.dp(8), 0)
+            setPadding(dp(8), 0, dp(8), 0)
             isClickable = true
             isFocusable = true
             maxLines = 1

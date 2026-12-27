@@ -3,9 +3,10 @@
 A lightweight personal floating browser for Android, built in native Kotlin with Android WebView (no third-party libraries) and released by GitHub Actions.
 
 - **Stage 1:** floating overlay window, bubble, Quick Settings tile, app on/off, synced state, running notification, permission/setup screen, crash log, browser tabs/bookmarks, media pause, RAM/cache handling.
-- **Stage 2 (current):** Notes with preview + full-note copy, Translate, URL visit box on Floating Home, Download/Upload, in-window text select/copy/paste toolbar across Browser/Notes/Translate, app theme (Dark / Light / System) synced with page appearance, wide-range text resize with configurable step, unlimited Notes, full settings (bookmarks, homepage, languages, theme, clear cache), polish.
+- **Stage 2:** Notes with preview + full-note copy, Translate, URL visit box on Floating Home, Download/Upload, in-window text select/copy/paste toolbar across Browser/Notes/Translate, app theme (Dark / Light / System) synced with page appearance, wide-range text resize with configurable step, unlimited Notes, full settings (bookmarks, homepage, languages, theme, clear cache), polish.
+- **Build 13 additions:** whole-page zoom (text + buttons + images + layout) in Browser and Translate, overlay chrome / Notes / Translate controls scaling with Aa, Browser fullscreen-webview button with three overlay controls (close, minimize, exit fullscreen), colored close (red) / minimize (yellow), icon-only Browser/Notes/Translate mode buttons, and guidance for Android's system overlay notification.
 
-## Download / install (Stage 2)
+## Download / install
 
 1. Open **Releases** on the right side of the repository.
 2. Download the latest `Floating-<version>-build-<run>.apk`.
@@ -22,11 +23,12 @@ CI only proves that the Gradle build succeeded. It does not install or test the 
 - Compact top bar/toolbar/tab chips to save space in the floating window; the tab strip appears once 2+ tabs are open.
 - Move by dragging the `⠿` handle in the top bar; resize with the bottom-right `◢` handle.
 - Size is stored as fractions of the screen, position/size separately for portrait and landscape.
-- **Text size:** `Aa` opens A− / A+ (base 30–300%, effective zoom 20–500%), Auto ON/OFF and Reset. It works in **Browser** (WebView text zoom), **Translate** (WebView text zoom) and **Notes** (native note/list text scales). The A− / A+ step is configurable in the main app Settings (1–50%, default **5%**). Auto ON scales text with window width inside a controlled ±12% range (5% steps), so resizing never makes text jump dramatically.
+- **Text & UI size:** `Aa` opens A− / A+ (base 30–300%, effective zoom 20–500%), Auto ON/OFF and Reset. In **Browser** and **Translate**, whole-page CSS zoom scales text, buttons, images and layout together (not just text glyphs). In **Notes** and the floating-window chrome (top bar, toolbar, buttons, status, action menu), controls and spacing also scale; overlay chrome is capped to a usable range (65–150%) and fitted to the window width so buttons never clip. The A− / A+ step is configurable in the main app Settings (1–50%, default **5%**). Auto ON scales with window width inside a controlled ±12% range (5% steps), so resizing never makes content jump dramatically.
 - **Text select / copy / paste:** long-press text anywhere in the floating window (Browser pages, Notes preview/editor, Translate) to select it; the Copy / Cut / Paste / Select all menu appears inside the floating window itself (the overlay has no Activity action-mode bar) and stays above the content. Tap the menu buttons to act, or `✕` to close.
-- Minimize (`—`) turns the window into a draggable circular bubble (`F`); tap the bubble to restore.
-- Close (`✕`) turns the whole feature off and stops the service.
-- Mode switch: **Browser | Notes | Translate**. Browser media pauses when you switch away to Notes or Translate; returning resumes it. Browser toolbar/tab strip hide outside Browser mode.
+- Minimize (`—`, yellow) turns the window into a draggable circular bubble (`F`); tap the bubble to restore.
+- Close (`✕`, red) turns the whole feature off and stops the service.
+- Mode switch: **🌐 Browser | 📝 Notes | 文A Translate** (icon-only to save top-bar space). Browser media pauses when you switch away to Notes or Translate; returning resumes it. Browser toolbar/tab strip hide outside Browser mode.
+- **Browser fullscreen webview:** the toolbar's **Full** button hides the top bar, toolbar and tab strip so the WebView fills the whole floating window. Only three controls remain on top: red close (`✕`), yellow minimize (`—`), and **Exit** (restores the previous layout/panel state). Switching mode, minimizing or closing also exits fullscreen webview mode.
 - **Notes:** unlimited notes (no cap) with title + body. Tapping a note in the list opens a read-only **preview** first (selectable text); **Edit** opens the editor, **Copy** copies the full title + body, and **← List** goes back. Auto-save while typing, delete, and blank-note cleanup. Notes are stored locally in app prefs.
 - **Translate:** Google Translate runs inside the Translate tab (no API key), with a language label, Swap and Reload buttons. Source/target languages are chosen in the main app settings. Switching away pauses its audio.
 
@@ -41,6 +43,7 @@ CI only proves that the Gradle build succeeded. It does not install or test the 
 - State is stored in one place (`FloatingController`), broadcast to the app, and pushed to the tile via `TileService.requestListeningState`, so tile ↔ app ↔ window stay in sync.
 - While ON: foreground service + ongoing notification "Floating window cholche" with no Stop button.
 - Turning OFF stops the service completely and removes the notification, windows and bubble.
+- **Second (Android System) notification:** Android itself posts "Floating is displaying over other apps" from the `android` package because an overlay window is active. Apps cannot cancel another package's notification programmatically, so Floating keeps only its own single foreground notification. On the phone, open **Android System notifications** from the setup card (or Settings > Apps > Android System > Notifications) and turn off the **Display over other apps** channel to leave only the Floating notification.
 
 ### Permissions, setup, crash log
 - Main screen shows live status for overlay and notification permissions with buttons to grant/open settings.
@@ -56,7 +59,7 @@ CI only proves that the Gradle build succeeded. It does not install or test the 
 - If a page fails to load, a visible error card with detail + **Retry** appears instead of an unexplained black area.
 - Links with non-`http/https/about` schemes (`intent://`, `market://`, `fb://`, `whatsapp://`, `mailto:`, `tel:` etc.) are blocked so websites cannot launch external apps.
 - Google sign-in inside WebView is blocked by Google itself. This app does **not** spoof or bypass it. Guest YouTube browsing works (default homepage `https://www.youtube.com/`).
-- Fullscreen video opens inside the floating window's own bounds (a full-size layer inside the overlay) with an **Exit fullscreen** button, not as a separate activity or external player.
+- Fullscreen video opens inside the floating window's own bounds (a full-size layer inside the overlay) with an **Exit fullscreen** button, not as a separate activity or external player. Browser fullscreen-webview mode (**Full**) is separate and keeps the page itself full-window with three controls.
 - **Download:** direct `http/https` file links go to Android's DownloadManager; the file is saved in the public Downloads folder on Android 10+ (app-specific Downloads folder on older supported versions) and a completion notification is shown. `blob:`/`data:` links are not supported yet.
 - **Upload:** web pages with `<input type="file">` open the Android system file picker (single or multiple files as requested by the page); the chosen file URI is passed back to the WebView. No storage permission is needed.
 
@@ -114,7 +117,7 @@ The unique icon lives at `assets/app_icon.png` (1024×1024). `tools/generate_ico
   - `ActionModeHost.kt` — overlay root action-mode host; draws in-window text selection menu (Copy/Cut/Paste/Select all) for WebView and native text fields
   - `TranslateController.kt`, `Languages.kt` — embedded Google Translate tab + language list
   - `FilePickerActivity.kt` — transparent system file-picker trampoline for WebView uploads
-  - `WebAppearance.kt` — themed WebView context + dark/light page appearance sync
+  - `WebAppearance.kt` — themed WebView context + dark/light page appearance sync + whole-page CSS zoom (`WebZoom`)
   - `FloatingController.kt` — single source of truth for state, start/stop, tile refresh, live settings refresh
   - `FloatingTileService.kt` — Quick Settings tile
   - `SettingsStore.kt`, `OverlayGeometry.kt`, `CrashLogger.kt`, `FloatingApp.kt`, `Ui.kt`

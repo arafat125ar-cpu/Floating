@@ -473,7 +473,7 @@ class BrowserController(
         )
         wv.visibility = if (tab.id == activeId) View.VISIBLE else View.GONE
         try {
-            wv.settings.textZoom = effectiveTextZoom()
+            WebZoom.apply(wv, effectiveTextZoom())
         } catch (t: Throwable) {
             CrashLogger.log(service, "BrowserController.ensureWebView.textZoom", t)
         }
@@ -613,7 +613,7 @@ class BrowserController(
         lastAppliedTextZoom = zoom
         for (wv in webViews.values) {
             try {
-                wv.settings.textZoom = zoom
+                WebZoom.apply(wv, zoom)
             } catch (t: Throwable) {
                 CrashLogger.log(service, "BrowserController.applyTextZoom", t)
             }
@@ -691,6 +691,7 @@ class BrowserController(
         wv.isFocusableInTouchMode = true
 
         val settings = wv.settings
+        settings.textZoom = 100
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
         settings.loadsImagesAutomatically = true
@@ -734,9 +735,17 @@ class BrowserController(
                 if (tabId == activeId) notifyStatus(tabId)
             }
 
+            override fun onPageCommitVisible(view: WebView?, url: String?) {
+                super.onPageCommitVisible(view, url)
+                if (view != null && webViews[tabId] === view) {
+                    WebZoom.apply(view, effectiveTextZoom())
+                }
+            }
+
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 if (webViews[tabId] !== view) return
+                if (view != null) WebZoom.apply(view, effectiveTextZoom())
                 val current = tabs.firstOrNull { it.id == tabId } ?: return
                 updateTabUrlFromWeb(current, url)
                 val pageTitle = view?.title

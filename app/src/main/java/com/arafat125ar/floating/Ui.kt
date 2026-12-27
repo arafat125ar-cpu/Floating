@@ -8,6 +8,43 @@ import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.TextView
 
+/**
+ * Scales floating-window chrome (top bar/toolbar/buttons/status/action menu) together with the Aa
+ * size control. Web pages and Notes content use full zoom (20–500%); native overlay chrome is
+ * capped to a safe range and also fits inside narrow floating windows without clipping controls.
+ */
+object OverlayScale {
+    private const val MIN_FACTOR = 0.65f
+    private const val MAX_FACTOR = 1.5f
+    // Base width of the top bar (drag + 3 mode icons + Aa + minimize + close + margins).
+    private const val BASE_TOPBAR_WIDTH_DP = 228f
+
+    @Volatile
+    var factor: Float = 1f
+        private set
+
+    fun reset() {
+        factor = 1f
+    }
+
+    fun updateForZoom(zoomPercent: Int, windowWidthPx: Int = 0, density: Float = 1f) {
+        var next = (zoomPercent / 100f).coerceIn(MIN_FACTOR, MAX_FACTOR)
+        if (windowWidthPx > 0 && density > 0f) {
+            val widthDp = windowWidthPx / density
+            val fit = widthDp / BASE_TOPBAR_WIDTH_DP
+            next = minOf(next, fit.coerceAtLeast(MIN_FACTOR))
+        }
+        factor = next.coerceIn(MIN_FACTOR, MAX_FACTOR)
+    }
+
+    fun px(context: Context, baseDp: Int): Int =
+        (baseDp * context.resources.displayMetrics.density * factor + 0.5f)
+            .toInt()
+            .coerceAtLeast(1)
+
+    fun sp(baseSp: Float): Float = (baseSp * factor).coerceAtLeast(4f)
+}
+
 object Palette {
     var BG = 0xFF0F1115.toInt()
         private set

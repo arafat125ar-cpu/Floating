@@ -5,6 +5,7 @@ import android.os.Build
 import android.view.ContextThemeWrapper
 import android.webkit.WebSettings
 import android.webkit.WebView
+import java.util.Locale
 
 /** Best-effort sync of WebView page appearance with the app's selected Dark/Light/System theme. */
 object WebAppearance {
@@ -29,6 +30,36 @@ object WebAppearance {
             wv.setBackgroundColor(Palette.BG)
         } catch (t: Throwable) {
             CrashLogger.log(wv.context, "WebAppearance.apply", t)
+        }
+    }
+}
+
+/**
+ * Whole-content page zoom through CSS zoom so buttons, images, videos and layout scale along with
+ * text (WebSettings.textZoom only scales text glyphs and leaves images/buttons unchanged).
+ * WebSettings.textZoom is kept at 100 to avoid double-scaling the text.
+ */
+object WebZoom {
+    fun apply(wv: WebView, zoomPercent: Int) {
+        val scale = zoomPercent.coerceIn(
+            SettingsStore.EFFECTIVE_TEXT_ZOOM_MIN,
+            SettingsStore.EFFECTIVE_TEXT_ZOOM_MAX
+        ) / 100.0
+        val scaleText = String.format(Locale.US, "%.4f", scale)
+        val js = "(function(){try{" +
+            "var d=document.documentElement;" +
+            "if(!d)return;" +
+            "d.style.setProperty('zoom','$scaleText','important');" +
+            "var id='__floating_page_zoom';" +
+            "var s=document.getElementById(id);" +
+            "if(!s){s=document.createElement('style');s.id=id;(document.head||d).appendChild(s);}" +
+            "s.textContent='html{zoom:$scaleText !important;}';" +
+            "}catch(e){}})()"
+        try {
+            if (wv.settings.textZoom != 100) wv.settings.textZoom = 100
+            wv.evaluateJavascript(js, null)
+        } catch (t: Throwable) {
+            CrashLogger.log(wv.context, "WebZoom.apply", t)
         }
     }
 }

@@ -248,6 +248,20 @@ class MainActivity : Activity() {
             }
         )
         addSpaced(permCard, guidanceButtons, 10)
+        addSpaced(
+            permCard,
+            makeText(
+                "Android System nijei \"Floating is displaying over other apps\" notification dekhay (overlay permission er jonno). " +
+                    "App theke ota bondho kora jay na — Android System > Notifications theke \"Display over other apps\" channel off korle sudhu Floating er notification thakbe.",
+                12f,
+                Palette.MUTED
+            ).apply { setLineSpacing(0f, 1.15f) },
+            12
+        )
+        val sysNotifyBtn = secondaryButton("Android System notifications").apply {
+            setOnClickListener { openAndroidSystemNotificationSettings() }
+        }
+        addSpaced(permCard, sysNotifyBtn, 6)
 
         // Appearance card.
         val appearanceCard = card()
@@ -340,8 +354,10 @@ class MainActivity : Activity() {
         addSpaced(appearanceCard, stepRow, 8)
         appearanceCard.addView(
             makeText(
-                "Step 1–50% er moddhe jekono value hote pare. Text size ekhon onek niche (base 30% porjonto) " +
-                    "ba onek upore (base 300% porjonto) neya jabe; Auto ON thakle window width onujayi ±12% scale hoy.",
+                "Step 1–50% er moddhe jekono value hote pare. Text size onek niche (base 30% porjonto) " +
+                    "ba onek upore (base 300% porjonto) neya jabe; Auto ON thakle window width onujayi ±12% scale hoy. " +
+                    "Aa diye Browser/Translate page er text, button, image ar layout ek sathe scale hoy; " +
+                    "Notes er text, button, padding ar card o puro Aa zoom onujayi scale hoy. Floating window er top bar/toolbar/buttons o scale hoy, kintu narrow window e clip na hoy tai chrome safe limit e thake.",
                 11f,
                 Palette.MUTED
             ).apply { setLineSpacing(0f, 1.15f) }
@@ -453,8 +469,9 @@ class MainActivity : Activity() {
             makeText(
                 "Floating window ON thakle shob tab er WebView load thake — tab switch korle destroy/reload hoy na. " +
                     "Beshi tab khula rakhle beshi RAM lagbe, tai darkar na hole tab bondho korun. " +
-                    "Text size Browser, Translate ar Notes — shob jaygay Aa panel theke control korun; A− / A+ step default 5% kintu App Settings theke change kora jay. Auto ON thakle window width onujayi ±12% er bhitore controlled vabe scale hoy. " +
-                    "Text er upor long-press korle select / Copy / Cut / Paste menu floating window er bhitore ashe. Notes list e tap korle preview khule, Edit button e tap korle editor; preview theke puro note Copy kora jay. " +
+                    "Text size Browser, Translate ar Notes — shob jaygay Aa panel theke control korun; page er text er sathe button, image ar layout o scale hoy. Notes er text/button/padding ar floating window er top bar/toolbar/buttons o Aa er sathe scale hoy (chrome narrow window e safe limit e thake). A− / A+ step default 5% kintu App Settings theke change kora jay; Auto ON thakle window width onujayi ±12% er bhitore controlled vabe scale hoy. " +
+                    "Browser toolbar er Full button diye tab/bar lukiye WebView ke puro floating window e fullscreen kora jay; tokhon upore sudhu close (laal), minimize (holud) ar Exit button thake. " +
+                    "Mode switch e Browser / Notes / Translate icon-only (space bachate). Text er upor long-press korle select / Copy / Cut / Paste menu floating window er bhitore ashe. Notes list e tap korle preview khule, Edit button e tap korle editor; preview theke puro note Copy kora jay. " +
                     "Cache 80 MB er beshi hole auto-clear hoy, kintu cookie/login thake. Renderer crash hole tab auto-reload hoy.",
                 12f,
                 Palette.MUTED
@@ -713,6 +730,17 @@ class MainActivity : Activity() {
             )
         } catch (_: Throwable) {
             openAppDetails()
+        }
+    }
+
+    private fun openAndroidSystemNotificationSettings() {
+        try {
+            startActivity(
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, "android")
+            )
+        } catch (_: Throwable) {
+            toast("Android System notification settings khola jayni — Settings > Apps > Android System theke try korun")
         }
     }
 

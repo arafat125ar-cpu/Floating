@@ -52,10 +52,10 @@ class FloatingService : Service() {
             private set
     }
 
-    private enum class Mode(val label: String) {
-        BROWSER("Browser"),
-        NOTES("Notes"),
-        TRANSLATE("Translate")
+    private enum class Mode(val label: String, val icon: String) {
+        BROWSER("Browser", "🌐"),
+        NOTES("Notes", "📝"),
+        TRANSLATE("Translate", "文A")
     }
 
     val mainHandler: Handler = Handler(Looper.getMainLooper())
@@ -85,7 +85,16 @@ class FloatingService : Service() {
     private var fullscreenLayer: FrameLayout? = null
     private var fullscreenExit: TextView? = null
     private var topBarRow: LinearLayout? = null
+    private var modeSwitchRow: LinearLayout? = null
+    private var textSizeButton: TextView? = null
+    private var minimizeButton: TextView? = null
+    private var closeButton: TextView? = null
     private var toolbarRow: LinearLayout? = null
+    private var browserFullscreenMode = false
+    private var browserFullscreenBar: LinearLayout? = null
+    private var browserFullscreenClose: TextView? = null
+    private var browserFullscreenMin: TextView? = null
+    private var browserFullscreenExit: TextView? = null
     private var tabStripScroll: HorizontalScrollView? = null
     private var tabStrip: LinearLayout? = null
     private var desktopButton: TextView? = null
@@ -109,6 +118,7 @@ class FloatingService : Service() {
     private var lastStatusLoading = false
     private var lastStatusError: String? = null
     private var appliedDark: Boolean = true
+    private var lastChromeScaleFactor: Float = -1f
 
     private var displayManager: DisplayManager? = null
     private var displayListener: DisplayManager.DisplayListener? = null
@@ -397,6 +407,7 @@ class FloatingService : Service() {
     private fun minimizeToBubble() {
         if (minimized || rootView == null) return
         saveGeometryFromParams()
+        if (browserFullscreenMode) setBrowserFullscreen(false)
         browser?.exitFullscreen()
         notes?.flushPending()
         hideIme()
@@ -763,40 +774,194 @@ class FloatingService : Service() {
     }
 
     private fun applyCompactMode() {
-        val toolbar = toolbarRow ?: return
-        val lp = toolbar.layoutParams as? LinearLayout.LayoutParams ?: return
-        lp.height = if (compactMode) dp(25) else dp(30)
-        toolbar.layoutParams = lp
-        val padH = if (compactMode) dp(1) else dp(2)
-        val padV = if (compactMode) 0 else dp(1)
-        toolbar.setPadding(padH, padV, padH, padV)
-        for (button in toolbarButtons) {
-            val blp = button.layoutParams as? LinearLayout.LayoutParams ?: continue
-            val margin = if (compactMode) 0 else dp(1)
-            blp.setMargins(margin, 0, margin, 0)
-            button.layoutParams = blp
-            button.textSize = if (compactMode) 10f else 11f
-        }
-        val top = topBarRow
-        val tlp = top?.layoutParams as? LinearLayout.LayoutParams
-        if (top != null && tlp != null) {
-            tlp.height = if (compactMode) dp(30) else dp(34)
-            top.layoutParams = tlp
-        }
+        refreshChromeMetrics()
         refreshTextPanelVisibility()
         updateTabStripVisibility()
-        toolbar.requestLayout()
+        toolbarRow?.requestLayout()
+    }
+
+    private fun sx(baseDp: Int): Int = OverlayScale.px(this, baseDp)
+
+    private fun ss(baseSp: Float): Float = OverlayScale.sp(baseSp)
+
+    private fun refreshChromeMetrics() {
+        val scaleFactor = OverlayScale.factor
+        val scaleChanged = scaleFactor != lastChromeScaleFactor
+        lastChromeScaleFactor = scaleFactor
+        val top = topBarRow
+        if (top != null) {
+            val hPad = sx(2)
+            top.setPadding(hPad, 0, hPad, 0)
+            (top.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                lp.height = sx(if (compactMode) 30 else 34)
+                top.layoutParams = lp
+            }
+        }
+        dragHandleView?.let { drag ->
+            drag.textSize = ss(15f)
+            (drag.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                lp.width = sx(24)
+                drag.layoutParams = lp
+            }
+        }
+        modeSwitchRow?.let { row ->
+            (row.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                lp.setMargins(sx(1), sx(2), sx(2), sx(2))
+                row.layoutParams = lp
+            }
+        }
+        for (view in modeButtons.values) {
+            view.textSize = ss(15f)
+            (view.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                lp.width = sx(34)
+                val m = sx(1)
+                lp.setMargins(m, 0, m, 0)
+                view.layoutParams = lp
+            }
+        }
+        fun sizeTopButton(button: TextView?, baseW: Int, endMarginDp: Int) {
+            button ?: return
+            button.textSize = ss(12.5f)
+            val lp = button.layoutParams as? LinearLayout.LayoutParams ?: return
+            lp.width = sx(baseW)
+            lp.height = sx(25)
+            val m = sx(1)
+            lp.setMargins(m, 0, sx(endMarginDp), 0)
+            button.layoutParams = lp
+        }
+        sizeTopButton(textSizeButton, 28, 1)
+        sizeTopButton(minimizeButton, 26, 1)
+        sizeTopButton(closeButton, 26, 0)
+
+        textPanel?.let { panel ->
+            val pad = sx(3)
+            panel.setPadding(pad, 0, pad, 0)
+            (panel.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                lp.height = sx(28)
+                panel.layoutParams = lp
+            }
+        }
+        for (button in panelButtons) {
+            button.textSize = ss(10f)
+            (button.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                lp.height = sx(23)
+                val m = sx(1)
+                lp.setMargins(m, 0, m, 0)
+                button.layoutParams = lp
+            }
+        }
+        textZoomLabel?.let { label ->
+            label.textSize = ss(10.5f)
+            (label.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                lp.height = sx(23)
+                lp.setMargins(0, 0, 0, 0)
+                label.layoutParams = lp
+            }
+        }
+
+        toolbarRow?.let { toolbar ->
+            (toolbar.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                lp.height = sx(if (compactMode) 25 else 30)
+                toolbar.layoutParams = lp
+            }
+            val padH = sx(if (compactMode) 1 else 2)
+            val padV = if (compactMode) 0 else sx(1)
+            toolbar.setPadding(padH, padV, padH, padV)
+            for (button in toolbarButtons) {
+                button.textSize = ss(if (compactMode) 10f else 11f)
+                (button.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                    val m = if (compactMode) 0 else sx(1)
+                    lp.setMargins(m, 0, m, 0)
+                    button.layoutParams = lp
+                }
+            }
+        }
+        tabStripScroll?.let { scroll ->
+            (scroll.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                lp.height = sx(26)
+                scroll.layoutParams = lp
+            }
+        }
+        tabStrip?.setPadding(sx(2), sx(1), sx(2), sx(1))
+
+        statusBoxView?.let { box ->
+            val px = sx(14)
+            val py = sx(10)
+            box.setPadding(px, py, px, py)
+            (box.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+                val m = sx(14)
+                lp.setMargins(m, m, m, m)
+                box.layoutParams = lp
+            }
+        }
+        browserStatusTitle?.textSize = ss(12f)
+        browserStatusDetail?.let { detail ->
+            detail.textSize = ss(11f)
+            detail.setPadding(0, sx(4), 0, sx(6))
+        }
+        browserStatusRetry?.let { retry ->
+            retry.textSize = ss(11f)
+            retry.setPadding(sx(12), sx(6), sx(12), sx(6))
+        }
+
+        resizeHandleView?.let { resize ->
+            resize.textSize = ss(14f)
+            val p = sx(3)
+            resize.setPadding(p, p, p, p)
+            (resize.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+                val size = sx(28)
+                lp.width = size
+                lp.height = size
+                resize.layoutParams = lp
+            }
+        }
+        fullscreenExit?.let { exit ->
+            exit.textSize = ss(12f)
+            exit.setPadding(sx(10), sx(6), sx(10), sx(6))
+            (exit.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+                val m = sx(8)
+                lp.setMargins(m, m, m, m)
+                exit.layoutParams = lp
+            }
+        }
+        browserFullscreenBar?.let { bar ->
+            val p = sx(4)
+            bar.setPadding(p, p, p, p)
+            bar.elevation = sx(6).toFloat()
+            (bar.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+                lp.setMargins(0, sx(8), sx(8), 0)
+                bar.layoutParams = lp
+            }
+        }
+        fun sizeBfButton(button: TextView?) {
+            button ?: return
+            button.textSize = ss(13f)
+            button.setPadding(sx(9), sx(6), sx(9), sx(6))
+            (button.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                val m = sx(2)
+                lp.setMargins(m, 0, m, 0)
+                button.layoutParams = lp
+            }
+        }
+        sizeBfButton(browserFullscreenClose)
+        sizeBfButton(browserFullscreenMin)
+        sizeBfButton(browserFullscreenExit)
+        if (browser != null && scaleChanged) refreshTabs()
     }
 
     private fun updateTabStripVisibility() {
         val tabCount = browser?.tabCount ?: 0
         tabStripScroll?.visibility =
-            if (mode == Mode.BROWSER && !compactMode && tabCount > 1) View.VISIBLE else View.GONE
+            if (mode == Mode.BROWSER && !browserFullscreenMode && !compactMode && tabCount > 1) {
+                View.VISIBLE
+            } else {
+                View.GONE
+            }
     }
 
     private fun refreshTextPanelVisibility() {
         textPanel?.visibility =
-            if (textPanelOpen && !compactMode) View.VISIBLE else View.GONE
+            if (textPanelOpen && !compactMode && !browserFullscreenMode) View.VISIBLE else View.GONE
     }
 
     private fun toggleTextPanel() {
@@ -823,6 +988,11 @@ class FloatingService : Service() {
     private fun refreshTextZoomUi() {
         val controller = browser ?: return
         val zoom = controller.effectiveTextZoom()
+        OverlayScale.updateForZoom(
+            zoom,
+            currentWindowWidthPx(),
+            resources.displayMetrics.density
+        )
         textZoomLabel?.text = "${zoom}%"
         val auto = SettingsStore.autoTextZoom(this)
         autoTextButton?.text = if (auto) "Auto ON" else "Auto OFF"
@@ -831,8 +1001,9 @@ class FloatingService : Service() {
             6f
         )
         autoTextButton?.setTextColor(if (auto) Color.WHITE else Palette.OVERLAY_TEXT)
-        translate?.applyTextZoom(zoom)
         notes?.applyTextZoom(zoom)
+        translate?.applyTextZoom(zoom)
+        refreshChromeMetrics()
     }
 
     private fun handleBrowserStatus(tabId: Long, loading: Boolean, error: String?) {
@@ -898,6 +1069,8 @@ class FloatingService : Service() {
             button.setTextColor(Palette.MUTED)
             button.background = roundedBg(Palette.OVERLAY_CHIP, 8f)
         }
+        minimizeButton?.let { styleMinimizeButton(it) }
+        closeButton?.let { styleCloseButton(it) }
         for (button in panelButtons) {
             button.setTextColor(Palette.OVERLAY_TEXT)
             button.background = roundedBg(Palette.OVERLAY_CHIP, 6f)
@@ -914,6 +1087,13 @@ class FloatingService : Service() {
         browserStatusRetry?.setTextColor(Color.WHITE)
         fullscreenExit?.setTextColor(Color.WHITE)
         fullscreenExit?.background = roundedBg(0xCC000000.toInt(), 10f, 0x66FFFFFF, 1f)
+        browserFullscreenBar?.background = roundedBg(Palette.OVERLAY_BAR, 12f, Palette.STROKE, 1f)
+        browserFullscreenClose?.setTextColor(Color.WHITE)
+        browserFullscreenClose?.background = roundedBg(0xFFE53935.toInt(), 8f)
+        browserFullscreenMin?.setTextColor(0xFF1B1B1B.toInt())
+        browserFullscreenMin?.background = roundedBg(0xFFFFC107.toInt(), 8f)
+        browserFullscreenExit?.setTextColor(Color.WHITE)
+        browserFullscreenExit?.background = roundedBg(Palette.ACCENT, 8f)
         refreshModeButtons()
         refreshTabs()
         notes?.refreshTheme()
@@ -951,6 +1131,8 @@ class FloatingService : Service() {
     // ---------------------------------------------------------------------------------------------
 
     private fun buildRoot(): FrameLayout {
+        OverlayScale.reset()
+        lastChromeScaleFactor = -1f
         modeButtons.clear()
         topBarButtons.clear()
         panelButtons.clear()
@@ -990,12 +1172,17 @@ class FloatingService : Service() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        modeSwitch.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
+        modeSwitch.layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.MATCH_PARENT
+        ).apply {
             setMargins(dp(1), dp(2), dp(2), dp(2))
         }
+        modeSwitchRow = modeSwitch
         for (m in Mode.values()) {
-            val btn = makeText(m.label, 10f, Palette.OVERLAY_TEXT, bold = true).apply {
+            val btn = makeText(m.icon, 15f, Palette.OVERLAY_TEXT, bold = true).apply {
                 gravity = Gravity.CENTER
+                contentDescription = m.label
                 isClickable = true
                 isFocusable = true
                 setPadding(0, 0, 0, 0)
@@ -1003,23 +1190,29 @@ class FloatingService : Service() {
             }
             modeSwitch.addView(
                 btn,
-                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
+                LinearLayout.LayoutParams(dp(34), LinearLayout.LayoutParams.MATCH_PARENT).apply {
                     setMargins(dp(1), 0, dp(1), 0)
                 }
             )
             modeButtons[m] = btn
         }
         topBar.addView(modeSwitch)
+        topBar.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
 
         val textBtn = makeTopButton("Aa", "Text size").apply {
             setOnClickListener { toggleTextPanel() }
         }
+        textSizeButton = textBtn
         val minBtn = makeTopButton("—", "Minimize to bubble").apply {
             setOnClickListener { minimizeToBubble() }
         }
+        minimizeButton = minBtn
         val closeBtn = makeTopButton("✕", "Close floating window").apply {
             setOnClickListener { closeWindow() }
         }
+        closeButton = closeBtn
+        styleMinimizeButton(minBtn)
+        styleCloseButton(closeBtn)
         topBarButtons.add(textBtn)
         topBarButtons.add(minBtn)
         topBarButtons.add(closeBtn)
@@ -1080,10 +1273,14 @@ class FloatingService : Service() {
             "⟳" to { browser?.reload() },
             "⌂" to { browser?.goHome() },
             "+" to { browser?.newTab() },
-            "DT" to { browser?.toggleDesktop() }
+            "DT" to { browser?.toggleDesktop() },
+            "Full" to { toggleBrowserFullscreen() }
         )
         toolSpecs.forEach { (label, action) ->
-            val btn = makeToolButton(label).apply { setOnClickListener { action() } }
+            val btn = makeToolButton(label).apply {
+                setOnClickListener { action() }
+                if (label == "Full") contentDescription = "Fullscreen webview inside window"
+            }
             if (label == "DT") desktopButton = btn
             toolbarButtons.add(btn)
             toolbar.addView(
@@ -1208,7 +1405,7 @@ class FloatingService : Service() {
         notes = NotesController(this, nArea)
         translate = TranslateController(this, tArea)
 
-        // Resize handle (below fullscreen layer in z-order once fullscreen is added last).
+        // Resize handle (below fullscreen video layer and browser fullscreen controls).
         val resize = makeText("◢", 14f, Palette.MUTED, bold = true).apply {
             gravity = Gravity.BOTTOM or Gravity.END
             setPadding(dp(3), dp(3), dp(3), dp(3))
@@ -1220,6 +1417,77 @@ class FloatingService : Service() {
             FrameLayout.LayoutParams(dp(28), dp(28), Gravity.BOTTOM or Gravity.END)
         )
         attachResize(resize)
+
+        // Browser "webview fullscreen" overlay controls (only 3 buttons stay on top).
+        val bfBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+            background = roundedBg(Palette.OVERLAY_BAR, 12f, Palette.STROKE, 1f)
+            elevation = dpF(6f)
+            visibility = View.GONE
+            isClickable = true
+        }
+        val bfClose = makeText("✕", 13f, Color.WHITE, bold = true).apply {
+            gravity = Gravity.CENTER
+            background = roundedBg(0xFFE53935.toInt(), 8f)
+            setPadding(dp(9), dp(6), dp(9), dp(6))
+            contentDescription = "Close floating window"
+            isClickable = true
+            isFocusable = true
+            setOnClickListener {
+                setBrowserFullscreen(false)
+                closeWindow()
+            }
+        }
+        val bfMin = makeText("—", 13f, 0xFF1B1B1B.toInt(), bold = true).apply {
+            gravity = Gravity.CENTER
+            background = roundedBg(0xFFFFC107.toInt(), 8f)
+            setPadding(dp(9), dp(6), dp(9), dp(6))
+            contentDescription = "Minimize to bubble"
+            isClickable = true
+            isFocusable = true
+            setOnClickListener {
+                setBrowserFullscreen(false)
+                minimizeToBubble()
+            }
+        }
+        val bfExit = makeText("Exit", 13f, Color.WHITE, bold = true).apply {
+            gravity = Gravity.CENTER
+            background = roundedBg(Palette.ACCENT, 8f)
+            setPadding(dp(9), dp(6), dp(9), dp(6))
+            contentDescription = "Exit fullscreen webview mode"
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { setBrowserFullscreen(false) }
+        }
+        bfBar.addView(bfClose, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { setMargins(dp(2), 0, dp(2), 0) })
+        bfBar.addView(bfMin, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { setMargins(dp(2), 0, dp(2), 0) })
+        bfBar.addView(bfExit, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { setMargins(dp(2), 0, dp(2), 0) })
+        root.addView(
+            bfBar,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.END
+            ).apply {
+                topMargin = dp(8)
+                rightMargin = dp(8)
+            }
+        )
+        browserFullscreenBar = bfBar
+        browserFullscreenClose = bfClose
+        browserFullscreenMin = bfMin
+        browserFullscreenExit = bfExit
 
         // Fullscreen video layer covers the whole floating window (inside the window, not the device).
         val full = FrameLayout(this).apply {
@@ -1315,20 +1583,35 @@ class FloatingService : Service() {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 background = roundedBg(if (active) Palette.ACCENT else Palette.OVERLAY_CHIP, 6f)
-                setPadding(dp(6), 0, dp(1), 0)
+                setPadding(OverlayScale.px(this@FloatingService, 6), 0, OverlayScale.px(this@FloatingService, 1), 0)
                 isClickable = true
                 setOnClickListener { controller.selectTab(tab.id) }
             }
             val rawTitle = tab.title.ifBlank { SettingsStore.displayHost(tab.url) }
             val title = if (rawTitle.length > 12) rawTitle.take(11) + "…" else rawTitle
-            val titleView = makeText(title, 10f, if (active) Color.WHITE else Palette.MUTED, bold = active).apply {
+            val titleView = makeText(
+                title,
+                OverlayScale.sp(10f),
+                if (active) Color.WHITE else Palette.MUTED,
+                bold = active
+            ).apply {
                 maxLines = 1
-                setPadding(0, 0, dp(3), 0)
+                setPadding(0, 0, OverlayScale.px(this@FloatingService, 3), 0)
             }
             chip.addView(titleView)
-            val close = makeText("×", 12f, if (active) Color.WHITE else Palette.MUTED, bold = true).apply {
+            val close = makeText(
+                "×",
+                OverlayScale.sp(12f),
+                if (active) Color.WHITE else Palette.MUTED,
+                bold = true
+            ).apply {
                 gravity = Gravity.CENTER
-                setPadding(dp(3), 0, dp(3), 0)
+                setPadding(
+                    OverlayScale.px(this@FloatingService, 3),
+                    0,
+                    OverlayScale.px(this@FloatingService, 3),
+                    0
+                )
                 contentDescription = "Close tab"
                 setOnClickListener { controller.closeTab(tab.id) }
             }
@@ -1337,11 +1620,14 @@ class FloatingService : Service() {
                 chip,
                 LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
-                    dp(21)
-                ).apply { setMargins(dp(1), 0, dp(1), 0) }
+                    OverlayScale.px(this, 21)
+                ).apply {
+                    val m = OverlayScale.px(this@FloatingService, 1)
+                    setMargins(m, 0, m, 0)
+                }
             )
         }
-        val add = makeText("+", 13f, Palette.MUTED, bold = true).apply {
+        val add = makeText("+", OverlayScale.sp(13f), Palette.MUTED, bold = true).apply {
             gravity = Gravity.CENTER
             background = roundedBg(Palette.OVERLAY_CHIP, 6f)
             contentDescription = "New tab"
@@ -1349,7 +1635,13 @@ class FloatingService : Service() {
         }
         strip.addView(
             add,
-            LinearLayout.LayoutParams(dp(24), dp(21)).apply { setMargins(dp(2), 0, dp(2), 0) }
+            LinearLayout.LayoutParams(
+                OverlayScale.px(this, 24),
+                OverlayScale.px(this, 21)
+            ).apply {
+                val m = OverlayScale.px(this@FloatingService, 2)
+                setMargins(m, 0, m, 0)
+            }
         )
         val desktop = desktopButton
         if (desktop != null) {
@@ -1370,12 +1662,38 @@ class FloatingService : Service() {
 
     private fun refreshModeAreas() {
         val browserMode = mode == Mode.BROWSER
+        val immersive = browserMode && browserFullscreenMode
         browserArea?.visibility = if (browserMode) View.VISIBLE else View.GONE
         notesArea?.visibility = if (mode == Mode.NOTES) View.VISIBLE else View.GONE
         translateArea?.visibility = if (mode == Mode.TRANSLATE) View.VISIBLE else View.GONE
-        toolbarRow?.visibility = if (browserMode) View.VISIBLE else View.GONE
+        topBarRow?.visibility = if (immersive) View.GONE else View.VISIBLE
+        resizeHandleView?.visibility = if (immersive) View.GONE else View.VISIBLE
+        toolbarRow?.visibility = if (browserMode && !browserFullscreenMode) View.VISIBLE else View.GONE
+        browserFullscreenBar?.visibility = if (immersive) View.VISIBLE else View.GONE
         updateTabStripVisibility()
         refreshTextPanelVisibility()
+    }
+
+    private fun toggleBrowserFullscreen() {
+        if (mode != Mode.BROWSER) return
+        setBrowserFullscreen(!browserFullscreenMode)
+    }
+
+    private fun setBrowserFullscreen(enabled: Boolean) {
+        if (browserFullscreenMode == enabled) return
+        if (enabled) hideIme()
+        browserFullscreenMode = enabled
+        refreshModeAreas()
+    }
+
+    private fun styleMinimizeButton(button: TextView) {
+        button.setTextColor(0xFF1B1B1B.toInt())
+        button.background = roundedBg(0xFFFFC107.toInt(), 8f)
+    }
+
+    private fun styleCloseButton(button: TextView) {
+        button.setTextColor(Color.WHITE)
+        button.background = roundedBg(0xFFE53935.toInt(), 8f)
     }
 
     private fun setMode(newMode: Mode) {
@@ -1383,6 +1701,7 @@ class FloatingService : Service() {
         val oldMode = mode
         if (oldMode == Mode.BROWSER && newMode != Mode.BROWSER) {
             browser?.exitFullscreen()
+            browserFullscreenMode = false
         }
         if (oldMode == Mode.NOTES) notes?.onHidden()
         if (oldMode == Mode.TRANSLATE) translate?.onHidden()

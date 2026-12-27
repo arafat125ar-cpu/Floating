@@ -111,19 +111,19 @@ class ActionModeHost(context: Context) : FrameLayout(context) {
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(context.dp(4), context.dp(4), context.dp(4), context.dp(4))
+            setPadding(OverlayScale.px(context, 4), OverlayScale.px(context, 4), OverlayScale.px(context, 4), OverlayScale.px(context, 4))
             background = context.roundedBg(Palette.OVERLAY_BAR, 12f, Palette.STROKE, 1f)
-            elevation = context.dpF(6f)
+            elevation = context.resources.displayMetrics.density * 6f * OverlayScale.factor
         }
         for (item in items) {
             val enabled = item.isEnabled
             val button = TextView(context).apply {
                 text = actionLabel(item)
-                textSize = 12f
+                textSize = OverlayScale.sp(12f)
                 setTextColor(if (enabled) Palette.OVERLAY_TEXT else Palette.MUTED)
                 gravity = Gravity.CENTER
                 maxLines = 1
-                setPadding(context.dp(10), context.dp(7), context.dp(10), context.dp(7))
+                setPadding(OverlayScale.px(context, 10), OverlayScale.px(context, 7), OverlayScale.px(context, 10), OverlayScale.px(context, 7))
                 background = context.roundedBg(Palette.OVERLAY_CHIP, 7f, Palette.STROKE, 1f)
                 isClickable = enabled
                 isEnabled = enabled
@@ -136,16 +136,16 @@ class ActionModeHost(context: Context) : FrameLayout(context) {
                 LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { setMargins(context.dp(2), 0, context.dp(2), 0) }
+                ).apply { setMargins(OverlayScale.px(context, 2), 0, OverlayScale.px(context, 2), 0) }
             )
         }
         val close = TextView(context).apply {
             text = "✕"
-            textSize = 12f
+            textSize = OverlayScale.sp(12f)
             setTextColor(Palette.MUTED)
             gravity = Gravity.CENTER
             contentDescription = "Close text menu"
-            setPadding(context.dp(9), context.dp(7), context.dp(9), context.dp(7))
+            setPadding(OverlayScale.px(context, 9), OverlayScale.px(context, 7), OverlayScale.px(context, 9), OverlayScale.px(context, 7))
             background = context.roundedBg(Palette.OVERLAY_CHIP, 7f, Palette.STROKE, 1f)
             isClickable = true
             isFocusable = false
@@ -156,7 +156,7 @@ class ActionModeHost(context: Context) : FrameLayout(context) {
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { setMargins(context.dp(2), 0, context.dp(2), 0) }
+            ).apply { setMargins(OverlayScale.px(context, 2), 0, OverlayScale.px(context, 2), 0) }
         )
 
         val scroll = HorizontalScrollView(context).apply {
@@ -175,9 +175,9 @@ class ActionModeHost(context: Context) : FrameLayout(context) {
             LayoutParams.WRAP_CONTENT,
             Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
         ).apply {
-            bottomMargin = context.dp(38)
-            leftMargin = context.dp(8)
-            rightMargin = context.dp(8)
+            bottomMargin = OverlayScale.px(context, 38)
+            leftMargin = OverlayScale.px(context, 8)
+            rightMargin = OverlayScale.px(context, 8)
         }
         addView(scroll, lp)
         toolbarView = scroll

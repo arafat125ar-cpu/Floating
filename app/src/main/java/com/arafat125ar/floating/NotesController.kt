@@ -84,9 +84,12 @@ class NotesController(
 
     private fun scaledSp(base: Float): Float = (base * textZoomPercent / 100f).coerceAtLeast(4f)
 
+    /** Notes content (text, buttons, paddings, cards) all scale together with the Aa zoom. */
+    private fun dp(baseDp: Int): Int = scaledPx(baseDp)
+
     private fun scaledPx(baseDp: Int): Int {
-        val base = service.dp(baseDp)
-        return maxOf(base, (base * textZoomPercent / 100f).toInt())
+        val density = service.resources.displayMetrics.density
+        return (baseDp * density * textZoomPercent / 100f + 0.5f).toInt().coerceAtLeast(1)
     }
 
     fun destroy() {
@@ -115,7 +118,7 @@ class NotesController(
         container.removeAllViews()
         val root = LinearLayout(service).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(service.dp(8), service.dp(8), service.dp(8), service.dp(8))
+            setPadding(dp(8), dp(8), dp(8), dp(8))
         }
 
         val header = LinearLayout(service).apply {
@@ -125,7 +128,7 @@ class NotesController(
         val title = service.makeText("Notes", scaledSp(13f), Palette.OVERLAY_TEXT, bold = true)
         header.addView(title)
         countLabel = service.makeText("", scaledSp(10f), Palette.MUTED).apply {
-            setPadding(service.dp(6), 0, 0, 0)
+            setPadding(dp(6), 0, 0, 0)
         }
         header.addView(countLabel)
         header.addView(
@@ -150,7 +153,7 @@ class NotesController(
         }
         val list = LinearLayout(service).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(0, service.dp(8), 0, 0)
+            setPadding(0, dp(8), 0, 0)
         }
         scroll.addView(
             list,
@@ -170,7 +173,7 @@ class NotesController(
         val previewHeader = LinearLayout(service).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, service.dp(8), 0, 0)
+            setPadding(0, dp(8), 0, 0)
         }
         val previewBack = makeMiniButton("← List").apply {
             setOnClickListener { showList() }
@@ -198,23 +201,23 @@ class NotesController(
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 scaledPx(28)
-            ).apply { marginStart = service.dp(4) }
+            ).apply { marginStart = dp(4) }
         )
         previewHeader.addView(
             previewEdit,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 scaledPx(28)
-            ).apply { marginStart = service.dp(4) }
+            ).apply { marginStart = dp(4) }
         )
         val previewTitle = service.makeText("", scaledSp(16f), Palette.TEXT, bold = true).apply {
             setTextIsSelectable(true)
-            setPadding(service.dp(2), 0, service.dp(2), 0)
+            setPadding(dp(2), 0, dp(2), 0)
         }
         val previewBody = service.makeText("", scaledSp(13f), Palette.TEXT).apply {
             setTextIsSelectable(true)
             setLineSpacing(0f, 1.15f)
-            setPadding(service.dp(2), service.dp(4), service.dp(2), service.dp(8))
+            setPadding(dp(2), dp(4), dp(2), dp(8))
         }
         val previewBodyScroll = ScrollView(service).apply {
             isFillViewport = true
@@ -234,12 +237,12 @@ class NotesController(
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = service.dp(8) }
+            ).apply { topMargin = dp(8) }
         )
         preview.addView(
             previewBodyScroll,
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply {
-                topMargin = service.dp(4)
+                topMargin = dp(4)
             }
         )
         previewRoot = preview
@@ -254,7 +257,7 @@ class NotesController(
         val editorHeader = LinearLayout(service).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, service.dp(8), 0, 0)
+            setPadding(0, dp(8), 0, 0)
         }
         val back = makeMiniButton("← List").apply { setOnClickListener { backToList() } }
         val autoLabel = service.makeText("Auto-save", scaledSp(9f), Palette.MUTED).apply {
@@ -275,7 +278,7 @@ class NotesController(
             setTextColor(Palette.TEXT)
             setHintTextColor(Palette.MUTED)
             background = service.roundedBg(Palette.SURFACE_2, 10f, Palette.STROKE, 1f)
-            setPadding(service.dp(10), service.dp(8), service.dp(10), service.dp(8))
+            setPadding(dp(10), dp(8), dp(10), dp(8))
         }
         val bodyView = EditText(service).apply {
             hint = "Write note…"
@@ -289,7 +292,7 @@ class NotesController(
             setHorizontallyScrolling(false)
             isVerticalScrollBarEnabled = true
             background = service.roundedBg(Palette.SURFACE_2, 10f, Palette.STROKE, 1f)
-            setPadding(service.dp(10), service.dp(8), service.dp(10), service.dp(8))
+            setPadding(dp(10), dp(8), dp(10), dp(8))
         }
         titleInput = titleView
         bodyInput = bodyView
@@ -311,7 +314,7 @@ class NotesController(
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = service.dp(6) }
+            ).apply { topMargin = dp(6) }
         )
         editor.addView(
             bodyView,
@@ -319,7 +322,7 @@ class NotesController(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 0,
                 1f
-            ).apply { topMargin = service.dp(6) }
+            ).apply { topMargin = dp(6) }
         )
 
         root.addView(
@@ -359,7 +362,7 @@ class NotesController(
         ).apply {
             gravity = Gravity.CENTER
             background = service.roundedBg(Palette.OVERLAY_CHIP, 7f, Palette.STROKE, 1f)
-            setPadding(service.dp(9), 0, service.dp(9), 0)
+            setPadding(dp(9), 0, dp(9), 0)
             isClickable = true
             isFocusable = true
         }
@@ -376,7 +379,7 @@ class NotesController(
                 Palette.MUTED
             ).apply {
                 gravity = Gravity.CENTER
-                setPadding(service.dp(12), service.dp(28), service.dp(12), service.dp(12))
+                setPadding(dp(12), dp(28), dp(12), dp(12))
             }
             list.addView(
                 empty,
@@ -391,7 +394,7 @@ class NotesController(
             val card = LinearLayout(service).apply {
                 orientation = LinearLayout.VERTICAL
                 background = service.roundedBg(Palette.SURFACE_2, 10f, Palette.STROKE, 1f)
-                setPadding(service.dp(10), service.dp(8), service.dp(10), service.dp(8))
+                setPadding(dp(10), dp(8), dp(10), dp(8))
                 isClickable = true
                 isFocusable = true
                 setOnClickListener { showPreview(note) }
@@ -411,7 +414,7 @@ class NotesController(
                 scaledSp(11f),
                 Palette.MUTED
             ).apply {
-                setPadding(0, service.dp(3), 0, 0)
+                setPadding(0, dp(3), 0, 0)
                 maxLines = 2
                 ellipsize = TextUtils.TruncateAt.END
             }
@@ -422,7 +425,7 @@ class NotesController(
                 LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = service.dp(7) }
+                ).apply { bottomMargin = dp(7) }
             )
         }
     }
