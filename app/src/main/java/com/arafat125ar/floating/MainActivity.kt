@@ -355,9 +355,9 @@ class MainActivity : Activity() {
         appearanceCard.addView(
             makeText(
                 "Step 1–50% er moddhe jekono value hote pare. Text size onek niche (base 30% porjonto) " +
-                    "ba onek upore (base 300% porjonto) neya jabe; Auto ON thakle window width onujayi ±12% scale hoy. " +
-                    "Aa diye Browser/Translate page er text, button, image ar layout ek sathe scale hoy; " +
-                    "Notes er text, button, padding ar card o puro Aa zoom onujayi scale hoy. Floating window er top bar/toolbar/buttons o scale hoy, kintu narrow window e clip na hoy tai chrome safe limit e thake.",
+                    "ba onek upore (base 300% porjonto) neya jabe. Auto ON thakle window width onujayi zoom scale hoy (Auto OFF e fixed zoom); button-ta tap korlei ON/OFF sathe sathe apply hoy. " +
+                    "Resize handle (◢) er pashe T+U / Text / UI button diye 3-ta mode cycle korun: T+U = text + UI/button/image/layout ek sathe, Text = shudhu text, UI = shudhu UI/button/layout (page text same thake). " +
+                    "Floating window er top bar/toolbar/buttons T+U ba UI mode e scale hoy, kintu narrow window e clip na hoy tai chrome safe limit e thake.",
                 11f,
                 Palette.MUTED
             ).apply { setLineSpacing(0f, 1.15f) }
@@ -469,7 +469,7 @@ class MainActivity : Activity() {
             makeText(
                 "Floating window ON thakle shob tab er WebView load thake — tab switch korle destroy/reload hoy na. " +
                     "Beshi tab khula rakhle beshi RAM lagbe, tai darkar na hole tab bondho korun. " +
-                    "Text size Browser, Translate ar Notes — shob jaygay Aa panel theke control korun; page er text er sathe button, image ar layout o scale hoy. Notes er text/button/padding ar floating window er top bar/toolbar/buttons o Aa er sathe scale hoy (chrome narrow window e safe limit e thake). A− / A+ step default 5% kintu App Settings theke change kora jay; Auto ON thakle window width onujayi ±12% er bhitore controlled vabe scale hoy. " +
+                    "Text size Browser, Translate ar Notes — shob jaygay Aa panel theke control korun; A− / A+ step default 5% kintu App Settings theke change kora jay. Auto ON/OFF button ekhon sathe sathe zoom recalculate kore (ON = window width onujayi scale, OFF = fixed). Resize handle er pasher mode button diye T+U (text + UI ek sathe) / Text (shudhu text) / UI (shudhu button/UI/layout) choose korun. Notes er text ar button/padding mode onujayi alada scale hoy. YouTube/video page e playback safe rakhar jonno text zoom fallback use hoy. " +
                     "Browser toolbar er Full button diye tab/bar lukiye WebView ke puro floating window e fullscreen kora jay; tokhon upore sudhu close (laal), minimize (holud) ar Exit button thake. " +
                     "Mode switch e Browser / Notes / Translate icon-only (space bachate). Text er upor long-press korle select / Copy / Cut / Paste menu floating window er bhitore ashe. Notes list e tap korle preview khule, Edit button e tap korle editor; preview theke puro note Copy kora jay. " +
                     "Cache 80 MB er beshi hole auto-clear hoy, kintu cookie/login thake. Renderer crash hole tab auto-reload hoy.",
@@ -525,7 +525,7 @@ class MainActivity : Activity() {
         }
         addSpaced(
             content,
-            makeText("Floating $versionText • Stage 2 • Built by GitHub Actions", 11f, Palette.MUTED).apply {
+            makeText("Floating $versionText • Built by GitHub Actions", 11f, Palette.MUTED).apply {
                 gravity = Gravity.CENTER
             },
             18

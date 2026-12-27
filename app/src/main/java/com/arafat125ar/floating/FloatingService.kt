@@ -113,6 +113,7 @@ class FloatingService : Service() {
     private var overlayCard: LinearLayout? = null
     private var dragHandleView: TextView? = null
     private var resizeHandleView: TextView? = null
+    private var resizeModeButton: TextView? = null
     private var statusBoxView: LinearLayout? = null
     private var lastStatusTabId = -1L
     private var lastStatusLoading = false
@@ -806,6 +807,9 @@ class FloatingService : Service() {
         }
         modeSwitchRow?.let { row ->
             (row.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                lp.width = 0
+                lp.height = LinearLayout.LayoutParams.MATCH_PARENT
+                lp.weight = 1f
                 lp.setMargins(sx(1), sx(2), sx(2), sx(2))
                 row.layoutParams = lp
             }
@@ -813,7 +817,10 @@ class FloatingService : Service() {
         for (view in modeButtons.values) {
             view.textSize = ss(15f)
             (view.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
-                lp.width = sx(34)
+                // The three icon tabs share all space up to the Aa button.
+                lp.width = 0
+                lp.height = LinearLayout.LayoutParams.MATCH_PARENT
+                lp.weight = 1f
                 val m = sx(1)
                 lp.setMargins(m, 0, m, 0)
                 view.layoutParams = lp
@@ -915,6 +922,17 @@ class FloatingService : Service() {
                 resize.layoutParams = lp
             }
         }
+        resizeModeButton?.let { modeBtn ->
+            modeBtn.textSize = ss(9.5f)
+            modeBtn.setPadding(sx(5), sx(2), sx(5), sx(2))
+            (modeBtn.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+                lp.width = FrameLayout.LayoutParams.WRAP_CONTENT
+                lp.height = sx(22)
+                lp.rightMargin = sx(36)
+                lp.bottomMargin = sx(4)
+                modeBtn.layoutParams = lp
+            }
+        }
         fullscreenExit?.let { exit ->
             exit.textSize = ss(12f)
             exit.setPadding(sx(10), sx(6), sx(10), sx(6))
@@ -976,8 +994,30 @@ class FloatingService : Service() {
     }
 
     private fun toggleAutoTextZoom() {
-        browser?.toggleAutoTextZoom() ?: return
+        val enabled = browser?.toggleAutoTextZoom() ?: return
         refreshTextZoomUi()
+        showToast(
+            if (enabled) "Auto zoom ON — window width onujayi scale"
+            else "Auto zoom OFF — fixed zoom"
+        )
+    }
+
+    private fun cycleResizeMode() {
+        val next = SettingsStore.resizeMode(this).next()
+        SettingsStore.setResizeMode(this, next)
+        browser?.applyZoomMode()
+        refreshTextZoomUi()
+        showToast("Resize mode: ${next.label}")
+    }
+
+    private fun refreshResizeModeButton() {
+        val current = SettingsStore.resizeMode(this)
+        resizeModeButton?.let { button ->
+            button.text = current.shortLabel
+            button.contentDescription = "Resize mode: ${current.label}. Tap to change."
+            button.setTextColor(Palette.OVERLAY_TEXT)
+            button.background = roundedBg(Palette.OVERLAY_CHIP, 6f, Palette.ACCENT, 1f)
+        }
     }
 
     private fun resetTextZoom() {
@@ -987,9 +1027,11 @@ class FloatingService : Service() {
 
     private fun refreshTextZoomUi() {
         val controller = browser ?: return
+        val mode = SettingsStore.resizeMode(this)
         val zoom = controller.effectiveTextZoom()
+        // Chrome follows the zoom only in BOTH/UI modes; TEXT mode leaves buttons/layout alone.
         OverlayScale.updateForZoom(
-            zoom,
+            if (mode.scalesUi) zoom else 100,
             currentWindowWidthPx(),
             resources.displayMetrics.density
         )
@@ -1001,9 +1043,10 @@ class FloatingService : Service() {
             6f
         )
         autoTextButton?.setTextColor(if (auto) Color.WHITE else Palette.OVERLAY_TEXT)
-        notes?.applyTextZoom(zoom)
+        notes?.applyZoom(zoom, mode)
         translate?.applyTextZoom(zoom)
         refreshChromeMetrics()
+        refreshResizeModeButton()
     }
 
     private fun handleBrowserStatus(tabId: Long, loading: Boolean, error: String?) {
@@ -1095,6 +1138,7 @@ class FloatingService : Service() {
         browserFullscreenExit?.setTextColor(Color.WHITE)
         browserFullscreenExit?.background = roundedBg(Palette.ACCENT, 8f)
         refreshModeButtons()
+        refreshResizeModeButton()
         refreshTabs()
         notes?.refreshTheme()
         translate?.refreshTheme()
@@ -1173,8 +1217,9 @@ class FloatingService : Service() {
             gravity = Gravity.CENTER_VERTICAL
         }
         modeSwitch.layoutParams = LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT,
-            LinearLayout.LayoutParams.MATCH_PARENT
+            0,
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            1f
         ).apply {
             setMargins(dp(1), dp(2), dp(2), dp(2))
         }
@@ -1190,14 +1235,13 @@ class FloatingService : Service() {
             }
             modeSwitch.addView(
                 btn,
-                LinearLayout.LayoutParams(dp(34), LinearLayout.LayoutParams.MATCH_PARENT).apply {
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
                     setMargins(dp(1), 0, dp(1), 0)
                 }
             )
             modeButtons[m] = btn
         }
         topBar.addView(modeSwitch)
-        topBar.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
 
         val textBtn = makeTopButton("Aa", "Text size").apply {
             setOnClickListener { toggleTextPanel() }
@@ -1417,6 +1461,33 @@ class FloatingService : Service() {
             FrameLayout.LayoutParams(dp(28), dp(28), Gravity.BOTTOM or Gravity.END)
         )
         attachResize(resize)
+
+        // Resize-target mode button beside the resize handle: Text+UI / Text / UI.
+        val resizeModeBtn = makeText(
+            SettingsStore.resizeMode(this).shortLabel,
+            9.5f,
+            Palette.OVERLAY_TEXT,
+            bold = true
+        ).apply {
+            gravity = Gravity.CENTER
+            background = roundedBg(Palette.OVERLAY_CHIP, 6f, Palette.ACCENT, 1f)
+            setPadding(dp(5), dp(2), dp(5), dp(2))
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { cycleResizeMode() }
+        }
+        resizeModeButton = resizeModeBtn
+        root.addView(
+            resizeModeBtn,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                dp(22),
+                Gravity.BOTTOM or Gravity.END
+            ).apply {
+                rightMargin = dp(36)
+                bottomMargin = dp(4)
+            }
+        )
 
         // Browser "webview fullscreen" overlay controls (only 3 buttons stay on top).
         val bfBar = LinearLayout(this).apply {
@@ -1668,6 +1739,7 @@ class FloatingService : Service() {
         translateArea?.visibility = if (mode == Mode.TRANSLATE) View.VISIBLE else View.GONE
         topBarRow?.visibility = if (immersive) View.GONE else View.VISIBLE
         resizeHandleView?.visibility = if (immersive) View.GONE else View.VISIBLE
+        resizeModeButton?.visibility = if (immersive) View.GONE else View.VISIBLE
         toolbarRow?.visibility = if (browserMode && !browserFullscreenMode) View.VISIBLE else View.GONE
         browserFullscreenBar?.visibility = if (immersive) View.VISIBLE else View.GONE
         updateTabStripVisibility()

@@ -5,6 +5,7 @@ A lightweight personal floating browser for Android, built in native Kotlin with
 - **Stage 1:** floating overlay window, bubble, Quick Settings tile, app on/off, synced state, running notification, permission/setup screen, crash log, browser tabs/bookmarks, media pause, RAM/cache handling.
 - **Stage 2:** Notes with preview + full-note copy, Translate, URL visit box on Floating Home, Download/Upload, in-window text select/copy/paste toolbar across Browser/Notes/Translate, app theme (Dark / Light / System) synced with page appearance, wide-range text resize with configurable step, unlimited Notes, full settings (bookmarks, homepage, languages, theme, clear cache), polish.
 - **Build 13 additions:** whole-page zoom (text + buttons + images + layout) in Browser and Translate, overlay chrome / Notes / Translate controls scaling with Aa, Browser fullscreen-webview button with three overlay controls (close, minimize, exit fullscreen), colored close (red) / minimize (yellow), icon-only Browser/Notes/Translate mode buttons, and guidance for Android's system overlay notification.
+- **Build 14 fixes:** resize-target mode button (**T+U / Text / UI**) beside the bottom-right resize handle, working Auto ON/OFF with clear recalculation, wider clickable mode-icon tabs up to the Aa button, and more stable YouTube/video playback while resizing.
 
 ## Download / install
 
@@ -21,13 +22,13 @@ CI only proves that the Gradle build succeeded. It does not install or test the 
 ### Floating window
 - Own overlay window (`TYPE_APPLICATION_OVERLAY`), because HyperOS floating window is not supported on this phone.
 - Compact top bar/toolbar/tab chips to save space in the floating window; the tab strip appears once 2+ tabs are open.
-- Move by dragging the `⠿` handle in the top bar; resize with the bottom-right `◢` handle.
+- Move by dragging the `⠿` handle in the top bar; resize with the bottom-right `◢` handle. The small **T+U / Text / UI** button beside it changes which parts scale.
 - Size is stored as fractions of the screen, position/size separately for portrait and landscape.
-- **Text & UI size:** `Aa` opens A− / A+ (base 30–300%, effective zoom 20–500%), Auto ON/OFF and Reset. In **Browser** and **Translate**, whole-page CSS zoom scales text, buttons, images and layout together (not just text glyphs). In **Notes** and the floating-window chrome (top bar, toolbar, buttons, status, action menu), controls and spacing also scale; overlay chrome is capped to a usable range (65–150%) and fitted to the window width so buttons never clip. The A− / A+ step is configurable in the main app Settings (1–50%, default **5%**). Auto ON scales with window width inside a controlled ±12% range (5% steps), so resizing never makes content jump dramatically.
+- **Text & UI size:** `Aa` opens A− / A+ (base 30–300%, effective zoom 20–500%), Auto ON/OFF and Reset. The **T+U / Text / UI** button beside the bottom-right resize handle (`◢`) cycles what the size value scales: **T+U** scales text plus UI/buttons/images/layout together, **Text** scales only text, and **UI** scales only buttons/UI/layout while keeping text size steady. The selected mode is saved. In **Browser** and **Translate**, T+U uses whole-page CSS zoom, Text uses WebSettings text zoom, and UI scales page layout/controls with an inverse text zoom. In **Notes**, content text follows Text/T+U while buttons, padding and cards follow UI/T+U. Floating-window chrome (top bar, toolbar, buttons, status, action menu) follows UI/T+U, is capped to 65–150% and fits the window width so controls never clip. The A− / A+ step is configurable in the main app Settings (1–50%, default **5%**). **Auto ON** recalculates zoom from the window width (0.75–1.35x, 1% steps); **Auto OFF** keeps the base zoom fixed. The Auto button updates instantly on tap and on resize.
 - **Text select / copy / paste:** long-press text anywhere in the floating window (Browser pages, Notes preview/editor, Translate) to select it; the Copy / Cut / Paste / Select all menu appears inside the floating window itself (the overlay has no Activity action-mode bar) and stays above the content. Tap the menu buttons to act, or `✕` to close.
 - Minimize (`—`, yellow) turns the window into a draggable circular bubble (`F`); tap the bubble to restore.
 - Close (`✕`, red) turns the whole feature off and stops the service.
-- Mode switch: **🌐 Browser | 📝 Notes | 文A Translate** (icon-only to save top-bar space). Browser media pauses when you switch away to Notes or Translate; returning resumes it. Browser toolbar/tab strip hide outside Browser mode.
+- Mode switch: **🌐 Browser | 📝 Notes | 文A Translate** (icon-only tabs; the three tab hit areas flex to fill all space up to the Aa button). Browser media pauses when you switch away to Notes or Translate; returning resumes it. Browser toolbar/tab strip hide outside Browser mode.
 - **Browser fullscreen webview:** the toolbar's **Full** button hides the top bar, toolbar and tab strip so the WebView fills the whole floating window. Only three controls remain on top: red close (`✕`), yellow minimize (`—`), and **Exit** (restores the previous layout/panel state). Switching mode, minimizing or closing also exits fullscreen webview mode.
 - **Notes:** unlimited notes (no cap) with title + body. Tapping a note in the list opens a read-only **preview** first (selectable text); **Edit** opens the editor, **Copy** copies the full title + body, and **← List** goes back. Auto-save while typing, delete, and blank-note cleanup. Notes are stored locally in app prefs.
 - **Translate:** Google Translate runs inside the Translate tab (no API key), with a language label, Swap and Reload buttons. Source/target languages are chosen in the main app settings. Switching away pauses its audio.
@@ -82,6 +83,7 @@ Media is paused (JS pauses `<video>/<audio>`, then `WebView.onPause()` + `pauseT
 - switching from Browser to Notes or Translate (Translate audio also pauses when leaving Translate or minimizing/screen-off),
 - the screen turns off (`ACTION_SCREEN_OFF`).
 It resumes when returning to Browser/Translate in the visible window with the screen on.
+**YouTube/video playback fix:** YouTube hosts use native text zoom instead of CSS zoom, and on other pages CSS zoom changes are deferred while a video/audio element is playing, so resizing the floating window or changing Auto zoom does not interrupt playback.
 
 ### RAM / cache
 - All open tabs keep a WebView while floating window is ON (as requested). More open tabs means more RAM use, so close unneeded tabs to free memory.
@@ -117,7 +119,7 @@ The unique icon lives at `assets/app_icon.png` (1024×1024). `tools/generate_ico
   - `ActionModeHost.kt` — overlay root action-mode host; draws in-window text selection menu (Copy/Cut/Paste/Select all) for WebView and native text fields
   - `TranslateController.kt`, `Languages.kt` — embedded Google Translate tab + language list
   - `FilePickerActivity.kt` — transparent system file-picker trampoline for WebView uploads
-  - `WebAppearance.kt` — themed WebView context + dark/light page appearance sync + whole-page CSS zoom (`WebZoom`)
+  - `WebAppearance.kt` — themed WebView context + dark/light page appearance sync + text/UI/both page zoom (`WebZoom`)
   - `FloatingController.kt` — single source of truth for state, start/stop, tile refresh, live settings refresh
   - `FloatingTileService.kt` — Quick Settings tile
   - `SettingsStore.kt`, `OverlayGeometry.kt`, `CrashLogger.kt`, `FloatingApp.kt`, `Ui.kt`

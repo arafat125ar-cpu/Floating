@@ -7,6 +7,27 @@ import java.net.URI
 
 data class Bookmark(val title: String, val url: String)
 
+/** What the Aa size control scales: page/note text, UI/buttons, or both. */
+enum class ResizeMode(val key: String, val label: String, val shortLabel: String) {
+    BOTH("both", "Text + UI", "T+U"),
+    TEXT("text", "Text only", "Text"),
+    UI("ui", "UI only", "UI");
+
+    val scalesText: Boolean get() = this != UI
+    val scalesUi: Boolean get() = this != TEXT
+
+    fun next(): ResizeMode = when (this) {
+        BOTH -> TEXT
+        TEXT -> UI
+        UI -> BOTH
+    }
+
+    companion object {
+        fun fromKey(key: String?): ResizeMode =
+            entries.firstOrNull { it.key == key } ?: BOTH
+    }
+}
+
 object SettingsStore {
     private const val PREFS = "floating_settings"
     private const val KEY_HOME = "homepage"
@@ -18,6 +39,7 @@ object SettingsStore {
     private const val KEY_TEXT_ZOOM_BASE = "text_zoom_base"
     private const val KEY_TEXT_ZOOM_STEP = "text_zoom_step"
     private const val KEY_AUTO_TEXT_ZOOM = "auto_text_zoom"
+    private const val KEY_RESIZE_MODE = "resize_mode"
     private const val KEY_HOME_MIGRATED = "home_migrated_v2"
     private const val OLD_DEFAULT_HOME = "https://www.youtube.com/"
 
@@ -90,6 +112,13 @@ object SettingsStore {
 
     fun setAutoTextZoom(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_AUTO_TEXT_ZOOM, enabled).apply()
+    }
+
+    fun resizeMode(context: Context): ResizeMode =
+        ResizeMode.fromKey(prefs(context).getString(KEY_RESIZE_MODE, ResizeMode.BOTH.key))
+
+    fun setResizeMode(context: Context, mode: ResizeMode) {
+        prefs(context).edit().putString(KEY_RESIZE_MODE, mode.key).apply()
     }
 
     fun bookmarks(context: Context): List<Bookmark> {

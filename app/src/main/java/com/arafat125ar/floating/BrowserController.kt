@@ -53,9 +53,9 @@ class BrowserController(
         private const val MAX_TABS = 8
         private const val CACHE_LIMIT_BYTES = 80L * 1024L * 1024L
         private const val HOME_BASE_URL = "https://floating.home.local/"
-        private const val REFERENCE_WIDTH_DP = 380f
-        private const val AUTO_ZOOM_MIN = 0.88
-        private const val AUTO_ZOOM_MAX = 1.12
+        private const val REFERENCE_WIDTH_DP = 300f
+        private const val AUTO_ZOOM_MIN = 0.75
+        private const val AUTO_ZOOM_MAX = 1.35
         private const val MIN_ZOOM = 20
         private const val MAX_ZOOM = 500
         private const val BASE_ZOOM_MIN = 30
@@ -291,9 +291,16 @@ class BrowserController(
 
     fun toggleAutoTextZoom(): Boolean {
         val next = !SettingsStore.autoTextZoom(service)
+        val liveWidth = service.currentWindowWidthPx()
+        if (liveWidth > 0) windowWidthPx = liveWidth
         SettingsStore.setAutoTextZoom(service, next)
         applyTextZoomToAll(force = true)
         return next
+    }
+
+    /** Re-applies the current zoom after the resize mode (text/UI/both) changes. */
+    fun applyZoomMode() {
+        applyTextZoomToAll(force = true)
     }
 
     fun resetTextZoom(): Int {
@@ -473,7 +480,12 @@ class BrowserController(
         )
         wv.visibility = if (tab.id == activeId) View.VISIBLE else View.GONE
         try {
-            WebZoom.apply(wv, effectiveTextZoom())
+            WebZoom.apply(
+                wv,
+                effectiveTextZoom(),
+                SettingsStore.resizeMode(service),
+                tab.url.takeIf { it.isNotBlank() } ?: wv.url
+            )
         } catch (t: Throwable) {
             CrashLogger.log(service, "BrowserController.ensureWebView.textZoom", t)
         }
@@ -602,8 +614,8 @@ class BrowserController(
         val widthDp = (widthPx / density).coerceAtLeast(1f)
         val factor = sqrt(widthDp / REFERENCE_WIDTH_DP).toDouble()
             .coerceIn(AUTO_ZOOM_MIN, AUTO_ZOOM_MAX)
-        // Quantize to 5% steps so small window drags never cause text to jump around.
-        val zoom = ((base * factor) / 5.0).roundToInt() * 5
+        // 1% steps keep Auto responsive to window resizes without jumping.
+        val zoom = (base * factor).roundToInt()
         return zoom.coerceIn(MIN_ZOOM, MAX_ZOOM)
     }
 
@@ -611,9 +623,11 @@ class BrowserController(
         val zoom = effectiveTextZoom()
         if (!force && zoom == lastAppliedTextZoom) return
         lastAppliedTextZoom = zoom
-        for (wv in webViews.values) {
+        val mode = SettingsStore.resizeMode(service)
+        for ((id, wv) in webViews) {
             try {
-                WebZoom.apply(wv, zoom)
+                val tabUrl = tabs.firstOrNull { it.id == id }?.url?.takeIf { it.isNotBlank() }
+                WebZoom.apply(wv, zoom, mode, wv.url?.takeIf { it.isNotBlank() } ?: tabUrl)
             } catch (t: Throwable) {
                 CrashLogger.log(service, "BrowserController.applyTextZoom", t)
             }
@@ -738,14 +752,26 @@ class BrowserController(
             override fun onPageCommitVisible(view: WebView?, url: String?) {
                 super.onPageCommitVisible(view, url)
                 if (view != null && webViews[tabId] === view) {
-                    WebZoom.apply(view, effectiveTextZoom())
+                    WebZoom.apply(
+                        view,
+                        effectiveTextZoom(),
+                        SettingsStore.resizeMode(service),
+                        view.url ?: tabs.firstOrNull { it.id == tabId }?.url
+                    )
                 }
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 if (webViews[tabId] !== view) return
-                if (view != null) WebZoom.apply(view, effectiveTextZoom())
+                if (view != null) {
+                    WebZoom.apply(
+                        view,
+                        effectiveTextZoom(),
+                        SettingsStore.resizeMode(service),
+                        view.url ?: tabs.firstOrNull { it.id == tabId }?.url
+                    )
+                }
                 val current = tabs.firstOrNull { it.id == tabId } ?: return
                 updateTabUrlFromWeb(current, url)
                 val pageTitle = view?.title

@@ -26,6 +26,7 @@ class NotesController(
     private var suppressWatcher = false
     private var savePending = false
     private var textZoomPercent = 100
+    private var zoomMode: ResizeMode = SettingsStore.resizeMode(service)
 
     private var listScroll: ScrollView? = null
     private var listContainer: LinearLayout? = null
@@ -59,12 +60,17 @@ class NotesController(
     }
 
     fun applyTextZoom(zoomPercent: Int) {
+        applyZoom(zoomPercent, SettingsStore.resizeMode(service))
+    }
+
+    fun applyZoom(zoomPercent: Int, mode: ResizeMode) {
         val clamped = zoomPercent.coerceIn(
             SettingsStore.EFFECTIVE_TEXT_ZOOM_MIN,
             SettingsStore.EFFECTIVE_TEXT_ZOOM_MAX
         )
-        if (clamped == textZoomPercent) return
+        if (clamped == textZoomPercent && mode == zoomMode) return
         textZoomPercent = clamped
+        zoomMode = mode
         rebuildKeepingScreen()
     }
 
@@ -82,15 +88,24 @@ class NotesController(
         }
     }
 
-    private fun scaledSp(base: Float): Float = (base * textZoomPercent / 100f).coerceAtLeast(4f)
+    private val zoomFactor: Float get() = textZoomPercent / 100f
 
-    /** Notes content (text, buttons, paddings, cards) all scale together with the Aa zoom. */
-    private fun dp(baseDp: Int): Int = scaledPx(baseDp)
+    /** Notes body/preview/list text: scales in BOTH and TEXT modes. */
+    private fun contentSp(base: Float): Float =
+        (base * (if (zoomMode.scalesText) zoomFactor else 1f)).coerceAtLeast(4f)
 
+    /** Button/header labels: part of UI chrome, scales in BOTH and UI modes. */
+    private fun uiSp(base: Float): Float =
+        (base * (if (zoomMode.scalesUi) zoomFactor else 1f)).coerceAtLeast(4f)
+
+    /** Layout spacing, buttons, cards and editor boxes: scales in BOTH and UI modes. */
     private fun scaledPx(baseDp: Int): Int {
         val density = service.resources.displayMetrics.density
-        return (baseDp * density * textZoomPercent / 100f + 0.5f).toInt().coerceAtLeast(1)
+        val factor = if (zoomMode.scalesUi) zoomFactor else 1f
+        return (baseDp * density * factor + 0.5f).toInt().coerceAtLeast(1)
     }
+
+    private fun dp(baseDp: Int): Int = scaledPx(baseDp)
 
     fun destroy() {
         flushPending()
@@ -125,9 +140,9 @@ class NotesController(
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val title = service.makeText("Notes", scaledSp(13f), Palette.OVERLAY_TEXT, bold = true)
+        val title = service.makeText("Notes", uiSp(13f), Palette.OVERLAY_TEXT, bold = true)
         header.addView(title)
-        countLabel = service.makeText("", scaledSp(10f), Palette.MUTED).apply {
+        countLabel = service.makeText("", uiSp(10f), Palette.MUTED).apply {
             setPadding(dp(6), 0, 0, 0)
         }
         header.addView(countLabel)
@@ -210,11 +225,11 @@ class NotesController(
                 scaledPx(28)
             ).apply { marginStart = dp(4) }
         )
-        val previewTitle = service.makeText("", scaledSp(16f), Palette.TEXT, bold = true).apply {
+        val previewTitle = service.makeText("", contentSp(16f), Palette.TEXT, bold = true).apply {
             setTextIsSelectable(true)
             setPadding(dp(2), 0, dp(2), 0)
         }
-        val previewBody = service.makeText("", scaledSp(13f), Palette.TEXT).apply {
+        val previewBody = service.makeText("", contentSp(13f), Palette.TEXT).apply {
             setTextIsSelectable(true)
             setLineSpacing(0f, 1.15f)
             setPadding(dp(2), dp(4), dp(2), dp(8))
@@ -260,7 +275,7 @@ class NotesController(
             setPadding(0, dp(8), 0, 0)
         }
         val back = makeMiniButton("← List").apply { setOnClickListener { backToList() } }
-        val autoLabel = service.makeText("Auto-save", scaledSp(9f), Palette.MUTED).apply {
+        val autoLabel = service.makeText("Auto-save", uiSp(9f), Palette.MUTED).apply {
             gravity = Gravity.CENTER
         }
         val delete = makeMiniButton("Delete", danger = true).apply {
@@ -274,7 +289,7 @@ class NotesController(
             hint = "Title"
             setSingleLine(true)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-            textSize = scaledSp(14f)
+            textSize = contentSp(14f)
             setTextColor(Palette.TEXT)
             setHintTextColor(Palette.MUTED)
             background = service.roundedBg(Palette.SURFACE_2, 10f, Palette.STROKE, 1f)
@@ -286,7 +301,7 @@ class NotesController(
             inputType = InputType.TYPE_CLASS_TEXT or
                 InputType.TYPE_TEXT_FLAG_MULTI_LINE or
                 InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-            textSize = scaledSp(13f)
+            textSize = contentSp(13f)
             setTextColor(Palette.TEXT)
             setHintTextColor(Palette.MUTED)
             setHorizontallyScrolling(false)
@@ -356,7 +371,7 @@ class NotesController(
     private fun makeMiniButton(label: String, danger: Boolean = false): TextView {
         return service.makeText(
             label,
-            scaledSp(10.5f),
+            uiSp(10.5f),
             if (danger) Palette.DANGER else Palette.OVERLAY_TEXT,
             bold = true
         ).apply {
@@ -375,7 +390,7 @@ class NotesController(
         if (notes.isEmpty()) {
             val empty = service.makeText(
                 "Kono note nei. + New chap diye prothom note likhun.",
-                scaledSp(12f),
+                contentSp(12f),
                 Palette.MUTED
             ).apply {
                 gravity = Gravity.CENTER
@@ -401,7 +416,7 @@ class NotesController(
             }
             val title = service.makeText(
                 note.title.ifBlank { "Untitled" },
-                scaledSp(13f),
+                contentSp(13f),
                 Palette.TEXT,
                 bold = true
             ).apply {
@@ -411,7 +426,7 @@ class NotesController(
             val previewText = note.body.trim().replace('\n', ' ').take(90)
             val preview = service.makeText(
                 previewText.ifBlank { "(empty)" },
-                scaledSp(11f),
+                contentSp(11f),
                 Palette.MUTED
             ).apply {
                 setPadding(0, dp(3), 0, 0)

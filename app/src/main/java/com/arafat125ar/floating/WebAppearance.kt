@@ -1,11 +1,13 @@
 package com.arafat125ar.floating
 
 import android.content.Context
+import android.net.Uri
 import android.os.Build
 import android.view.ContextThemeWrapper
 import android.webkit.WebSettings
 import android.webkit.WebView
 import java.util.Locale
+import kotlin.math.roundToInt
 
 /** Best-effort sync of WebView page appearance with the app's selected Dark/Light/System theme. */
 object WebAppearance {
@@ -35,31 +37,88 @@ object WebAppearance {
 }
 
 /**
- * Whole-content page zoom through CSS zoom so buttons, images, videos and layout scale along with
- * text (WebSettings.textZoom only scales text glyphs and leaves images/buttons unchanged).
- * WebSettings.textZoom is kept at 100 to avoid double-scaling the text.
+ * Page zoom that follows the selected [ResizeMode]:
+ * - BOTH: CSS zoom on the page root so text, buttons, images and layout scale together.
+ * - TEXT: native WebSettings.textZoom so only text scales and page layout/controls stay put.
+ * - UI: CSS zoom scales layout/buttons/images while an inverse textZoom keeps text glyph size steady.
+ *
+ * Video hosts (YouTube) always fall back to native textZoom so CSS zoom never disturbs the player.
+ * For other pages, CSS zoom changes are deferred while a video/audio element is playing so resizing
+ * the floating window does not interrupt playback.
  */
 object WebZoom {
-    fun apply(wv: WebView, zoomPercent: Int) {
-        val scale = zoomPercent.coerceIn(
+    fun apply(
+        wv: WebView,
+        zoomPercent: Int,
+        mode: ResizeMode = SettingsStore.resizeMode(wv.context),
+        url: String? = wv.url
+    ) {
+        val zoom = zoomPercent.coerceIn(
             SettingsStore.EFFECTIVE_TEXT_ZOOM_MIN,
             SettingsStore.EFFECTIVE_TEXT_ZOOM_MAX
-        ) / 100.0
+        )
+        val effectiveMode = if (isVideoHost(url)) ResizeMode.TEXT else mode
+        val useCssZoom = effectiveMode != ResizeMode.TEXT
+        val targetTextZoom = when (effectiveMode) {
+            ResizeMode.TEXT -> zoom
+            ResizeMode.BOTH -> 100
+            ResizeMode.UI -> (10000.0 / zoom).roundToInt().coerceIn(1, 1000)
+        }
+        val scale = if (useCssZoom) zoom / 100.0 else 1.0
         val scaleText = String.format(Locale.US, "%.4f", scale)
+        val enableText = if (useCssZoom) "true" else "false"
         val js = "(function(){try{" +
-            "var d=document.documentElement;" +
-            "if(!d)return;" +
-            "d.style.setProperty('zoom','$scaleText','important');" +
-            "var id='__floating_page_zoom';" +
-            "var s=document.getElementById(id);" +
-            "if(!s){s=document.createElement('style');s.id=id;(document.head||d).appendChild(s);}" +
-            "s.textContent='html{zoom:$scaleText !important;}';" +
+            "var d=document.documentElement;if(!d)return;" +
+            "var A=window.__floatingZoomApi;" +
+            "if(!A){" +
+            "A={};" +
+            "A.apply=function(scale){" +
+            "if(window.__floatingPageScale===scale)return;" +
+            "window.__floatingPageScale=scale;" +
+            "var old=document.getElementById('__floating_page_zoom');" +
+            "if(scale>=0.9999){d.style.removeProperty('zoom');if(old&&old.parentNode)old.parentNode.removeChild(old);return;}" +
+            "d.style.setProperty('zoom',String(scale),'important');" +
+            "var s=old;" +
+            "if(!s){s=document.createElement('style');s.id='__floating_page_zoom';(document.head||d).appendChild(s);}" +
+            "s.textContent='html{zoom:'+scale+' !important;}';" +
+            "};" +
+            "A.isPlaying=function(){try{var vs=document.querySelectorAll('video,audio');for(var i=0;i<vs.length;i++){var v=vs[i];if(!v.paused&&!v.ended&&v.readyState>2)return true;}}catch(e){}return false;};" +
+            "A.flush=function(){if(window.__floatingPendingScale!=null){var p=window.__floatingPendingScale;window.__floatingPendingScale=null;A.apply(p);}};" +
+            "A.set=function(scale){" +
+            "if(scale>=0.9999){window.__floatingPendingScale=null;A.apply(scale);return;}" +
+            "if(A.isPlaying()&&window.__floatingPageScale&&Math.abs(window.__floatingPageScale-scale)>0.0001){" +
+            "window.__floatingPendingScale=scale;" +
+            "var vs=document.querySelectorAll('video,audio');" +
+            "for(var i=0;i<vs.length;i++){vs[i].addEventListener('pause',A.flush);vs[i].addEventListener('ended',A.flush);}" +
+            "return;" +
+            "}" +
+            "A.apply(scale);" +
+            "};" +
+            "window.__floatingZoomApi=A;" +
+            "}" +
+            "if($enableText){A.set($scaleText);}else{window.__floatingPendingScale=null;A.apply(1);}" +
             "}catch(e){}})()"
         try {
-            if (wv.settings.textZoom != 100) wv.settings.textZoom = 100
+            if (wv.settings.textZoom != targetTextZoom) {
+                wv.settings.textZoom = targetTextZoom
+            }
             wv.evaluateJavascript(js, null)
         } catch (t: Throwable) {
             CrashLogger.log(wv.context, "WebZoom.apply", t)
         }
+    }
+
+    private fun isVideoHost(url: String?): Boolean {
+        if (url.isNullOrBlank()) return false
+        val host = try {
+            Uri.parse(url).host?.lowercase(Locale.US) ?: return false
+        } catch (_: Throwable) {
+            return false
+        }
+        return host == "youtu.be" ||
+            host.endsWith(".youtu.be") ||
+            host == "youtube.com" ||
+            host.endsWith(".youtube.com") ||
+            host.endsWith("youtube-nocookie.com")
     }
 }

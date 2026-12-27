@@ -88,7 +88,7 @@ class TranslateController(
         applyChromeMetrics()
         val wv = webView ?: return
         try {
-            WebZoom.apply(wv, clamped)
+            WebZoom.apply(wv, clamped, SettingsStore.resizeMode(service), wv.url)
         } catch (t: Throwable) {
             CrashLogger.log(service, "TranslateController.applyTextZoom", t)
         }
@@ -277,12 +277,16 @@ class TranslateController(
 
             override fun onPageCommitVisible(view: WebView?, url: String?) {
                 super.onPageCommitVisible(view, url)
-                if (view != null) WebZoom.apply(view, textZoom)
+                if (view != null) {
+                    WebZoom.apply(view, textZoom, SettingsStore.resizeMode(service), view.url ?: url)
+                }
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
-                if (view != null) WebZoom.apply(view, textZoom)
+                if (view != null) {
+                    WebZoom.apply(view, textZoom, SettingsStore.resizeMode(service), view.url ?: url)
+                }
             }
         }
         wv.webChromeClient = object : WebChromeClient() {
