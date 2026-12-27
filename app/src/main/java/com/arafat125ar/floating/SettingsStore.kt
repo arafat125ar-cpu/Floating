@@ -1,0 +1,134 @@
+package com.arafat125ar.floating
+
+import android.content.Context
+import android.util.Base64
+import java.net.URI
+
+data class Bookmark(val title: String, val url: String)
+
+object SettingsStore {
+    private const val PREFS = "floating_settings"
+    private const val KEY_HOME = "homepage"
+    private const val KEY_BOOKMARKS = "bookmarks"
+    private const val KEY_SOURCE_LANG = "lang_source"
+    private const val KEY_TARGET_LANG = "lang_target"
+    private const val KEY_THEME = "theme"
+    private const val KEY_NOTIFY_ASKED = "notify_asked"
+
+    const val DEFAULT_HOMEPAGE = "https://www.youtube.com/"
+    const val DEFAULT_SOURCE_LANG = "auto"
+    const val DEFAULT_TARGET_LANG = "bn"
+    const val THEME_SYSTEM = "system"
+    const val THEME_DARK = "dark"
+    const val THEME_LIGHT = "light"
+
+    private val DEFAULT_BOOKMARKS = listOf(
+        Bookmark("YouTube", "https://www.youtube.com/"),
+        Bookmark("Facebook", "https://www.facebook.com/"),
+        Bookmark("Instagram", "https://www.instagram.com/"),
+        Bookmark("ChatGPT", "https://chatgpt.com/")
+    )
+
+    private fun prefs(context: Context) =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    fun homepage(context: Context): String {
+        return prefs(context).getString(KEY_HOME, null)
+            ?.takeIf { it.isNotBlank() }
+            ?: DEFAULT_HOMEPAGE
+    }
+
+    fun setHomepage(context: Context, url: String) {
+        prefs(context).edit().putString(KEY_HOME, url).apply()
+    }
+
+    fun bookmarks(context: Context): List<Bookmark> {
+        val raw = prefs(context).getString(KEY_BOOKMARKS, null) ?: return DEFAULT_BOOKMARKS
+        val result = ArrayList<Bookmark>()
+        raw.lineSequence().forEach { line ->
+            if (line.isBlank()) return@forEach
+            val parts = line.split("|", limit = 2)
+            if (parts.size == 2) {
+                try {
+                    val title = String(Base64.decode(parts[0], Base64.NO_WRAP), Charsets.UTF_8)
+                    val url = String(Base64.decode(parts[1], Base64.NO_WRAP), Charsets.UTF_8)
+                    if (url.isNotBlank()) result.add(Bookmark(title, url))
+                } catch (_: IllegalArgumentException) {
+                    // Ignore a corrupted bookmark line.
+                }
+            }
+        }
+        return result
+    }
+
+    fun setBookmarks(context: Context, bookmarks: List<Bookmark>) {
+        val encoded = bookmarks.joinToString("\n") { bm ->
+            val t = Base64.encodeToString(bm.title.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+            val u = Base64.encodeToString(bm.url.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+            "$t|$u"
+        }
+        prefs(context).edit().putString(KEY_BOOKMARKS, encoded).apply()
+    }
+
+    fun addBookmark(context: Context, bookmark: Bookmark) {
+        val list = bookmarks(context).toMutableList()
+        list.removeAll { it.url.equals(bookmark.url, ignoreCase = true) }
+        list.add(0, bookmark)
+        setBookmarks(context, list)
+    }
+
+    fun removeBookmark(context: Context, bookmark: Bookmark) {
+        val list = bookmarks(context).toMutableList()
+        list.removeAll { it.url == bookmark.url && it.title == bookmark.title }
+        setBookmarks(context, list)
+    }
+
+    fun sourceLang(context: Context): String =
+        prefs(context).getString(KEY_SOURCE_LANG, DEFAULT_SOURCE_LANG) ?: DEFAULT_SOURCE_LANG
+
+    fun targetLang(context: Context): String =
+        prefs(context).getString(KEY_TARGET_LANG, DEFAULT_TARGET_LANG) ?: DEFAULT_TARGET_LANG
+
+    fun setLanguages(context: Context, source: String, target: String) {
+        prefs(context).edit()
+            .putString(KEY_SOURCE_LANG, source)
+            .putString(KEY_TARGET_LANG, target)
+            .apply()
+    }
+
+    fun theme(context: Context): String =
+        prefs(context).getString(KEY_THEME, THEME_SYSTEM) ?: THEME_SYSTEM
+
+    fun setTheme(context: Context, theme: String) {
+        prefs(context).edit().putString(KEY_THEME, theme).apply()
+    }
+
+    fun wasNotificationAsked(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_NOTIFY_ASKED, false)
+
+    fun setNotificationAsked(context: Context) {
+        prefs(context).edit().putBoolean(KEY_NOTIFY_ASKED, true).apply()
+    }
+
+    fun normalizeUrl(input: String): String? {
+        val trimmed = input.trim()
+        if (trimmed.isEmpty() || trimmed.contains(' ') || trimmed.contains('\n')) return null
+        val candidate = if (trimmed.contains("://")) trimmed else "https://$trimmed"
+        return try {
+            val uri = URI(candidate)
+            val scheme = uri.scheme?.lowercase()
+            if ((scheme == "http" || scheme == "https") && !uri.host.isNullOrBlank()) candidate else null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun displayHost(url: String): String {
+        return try {
+            val uri = URI(url)
+            uri.host?.removePrefix("www.") ?: url
+        } catch (_: Exception) {
+            url
+        }
+    }
+}
