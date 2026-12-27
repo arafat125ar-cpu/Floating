@@ -80,6 +80,7 @@ class BrowserController(
     private var lastCacheCheckAt = 0L
     private var windowWidthPx = 0
     private var lastAppliedTextZoom = -1
+    private var appliedDark = Palette.isDark
 
     val tabList: List<Tab> get() = tabs
     val activeTabId: Long get() = activeId
@@ -302,22 +303,38 @@ class BrowserController(
         return effectiveTextZoom()
     }
 
-    /** Re-applies the app's dark/light theme to every live WebView (pages reload best-effort). */
+    /**
+     * Re-creates live WebViews with the new light/dark framework theme so prefers-color-scheme
+     * and algorithmic darkening follow our in-app theme. Tabs stay open and reload their URL.
+     */
     fun refreshTheme() {
-        val snapshot = webViews.entries.map { it.key to it.value }
-        for ((id, wv) in snapshot) {
-            WebAppearance.apply(wv, Palette.isDark)
-            val tab = tabs.firstOrNull { it.id == id } ?: continue
-            try {
-                if (tab.home) {
-                    loadHome(wv)
-                } else {
-                    wv.reload()
-                }
-            } catch (t: Throwable) {
-                CrashLogger.log(service, "BrowserController.refreshTheme", t)
-            }
+        val dark = Palette.isDark
+        if (dark == appliedDark) {
+            for (wv in webViews.values) wv.setBackgroundColor(Palette.BG)
+            return
         }
+        appliedDark = dark
+        if (webViews.isEmpty()) return
+        if (customView != null) exitFullscreen()
+        preserveActiveMeta()
+        val oldIds = webViews.keys.toList()
+        for (id in oldIds) {
+            tabErrors.remove(id)
+            tabLoading[id] = true
+            destroyTabWebView(id)
+        }
+        for (tab in tabs) {
+            val wv = ensureWebView(tab)
+            if (tab.id == activeId) {
+                wv.visibility = View.VISIBLE
+                if (!paused) resumeTab(wv)
+            } else {
+                wv.visibility = View.GONE
+            }
+            loadTab(tab, wv)
+        }
+        notifyTabs()
+        notifyStatus(activeId)
     }
 
     /** Reloads built-in Floating Home tabs so bookmark changes appear immediately. */
@@ -664,7 +681,7 @@ class BrowserController(
     @SuppressLint("SetJavaScriptEnabled")
     private fun createWebView(tab: Tab): WebView {
         val tabId = tab.id
-        val wv = WebView(service)
+        val wv = WebView(WebAppearance.themedContext(service, Palette.isDark))
         wv.layoutParams = FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
             FrameLayout.LayoutParams.MATCH_PARENT

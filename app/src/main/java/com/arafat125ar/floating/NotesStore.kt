@@ -12,7 +12,6 @@ data class Note(
 )
 
 object NotesStore {
-    const val MAX_NOTES = 5
     private const val PREFS = "floating_notes"
     private const val KEY_NOTES = "notes_json"
 
@@ -25,7 +24,6 @@ object NotesStore {
         try {
             val arr = JSONArray(raw)
             for (i in 0 until arr.length()) {
-                if (result.size >= MAX_NOTES) break
                 val obj = arr.optJSONObject(i) ?: continue
                 val id = obj.optLong("id", 0L)
                 if (id <= 0L) continue
@@ -47,7 +45,7 @@ object NotesStore {
     fun save(context: Context, notes: List<Note>) {
         try {
             val arr = JSONArray()
-            for (note in notes.take(MAX_NOTES)) {
+            for (note in notes) {
                 arr.put(
                     JSONObject()
                         .put("id", note.id)

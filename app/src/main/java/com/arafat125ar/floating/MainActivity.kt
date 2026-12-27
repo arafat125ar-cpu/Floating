@@ -66,10 +66,11 @@ class MainActivity : Activity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        appliedDark = SettingsStore.effectiveDark(this)
+        setTheme(if (appliedDark) R.style.AppThemeDark else R.style.AppThemeLight)
+        Palette.applyTheme(appliedDark)
         super.onCreate(savedInstanceState)
         CrashLogger.install(applicationContext)
-        appliedDark = SettingsStore.effectiveDark(this)
-        Palette.applyTheme(appliedDark)
 
         val root = FrameLayout(this).apply { setBackgroundColor(Palette.BG) }
         val scroll = ScrollView(this).apply {
@@ -403,7 +404,7 @@ class MainActivity : Activity() {
             makeText(
                 "Floating window ON thakle shob tab er WebView load thake — tab switch korle destroy/reload hoy na. " +
                     "Beshi tab khula rakhle beshi RAM lagbe, tai darkar na hole tab bondho korun. " +
-                    "Text size toolbar er Aa theke control korun; Auto ON thakle window width onujayi ±12% er bhitore controlled vabe scale hoy. " +
+                    "Text size Browser, Translate ar Notes — shob jaygay Aa panel theke control korun; Auto ON thakle window width onujayi ±12% er bhitore controlled vabe scale hoy. " +
                     "Cache 80 MB er beshi hole auto-clear hoy, kintu cookie/login thake. Renderer crash hole tab auto-reload hoy.",
                 12f,
                 Palette.MUTED
@@ -844,6 +845,7 @@ class MainActivity : Activity() {
         if (dark != appliedDark) {
             appliedDark = dark
             Palette.applyTheme(dark)
+            FloatingController.refreshRunning(this)
             recreate()
             return
         }
@@ -858,6 +860,7 @@ class MainActivity : Activity() {
         if (dark != appliedDark) {
             appliedDark = dark
             Palette.applyTheme(dark)
+            FloatingController.refreshRunning(this)
             recreate()
         }
     }

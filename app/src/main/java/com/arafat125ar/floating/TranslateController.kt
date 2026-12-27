@@ -32,6 +32,8 @@ class TranslateController(
     private var webView: WebView? = null
     private var lastUrl: String = ""
     private var active = false
+    private var textZoom: Int = 100
+    private var appliedDark: Boolean = Palette.isDark
 
     init {
         buildUi()
@@ -77,14 +79,45 @@ class TranslateController(
         }
     }
 
+    fun applyTextZoom(zoomPercent: Int) {
+        val clamped = zoomPercent.coerceIn(50, 250)
+        textZoom = clamped
+        val wv = webView ?: return
+        try {
+            wv.settings.textZoom = clamped
+        } catch (t: Throwable) {
+            CrashLogger.log(service, "TranslateController.applyTextZoom", t)
+        }
+    }
+
     fun refreshTheme() {
+        val dark = Palette.isDark
+        if (dark != appliedDark) {
+            appliedDark = dark
+            val currentUrl = try {
+                webView?.url
+            } catch (_: Throwable) {
+                null
+            } ?: lastUrl
+            destroy()
+            buildUi()
+            refreshLanguageLabel()
+            applyTextZoom(textZoom)
+            if (currentUrl.isNotBlank() && currentUrl != "about:blank") {
+                lastUrl = currentUrl
+                webView?.loadUrl(currentUrl)
+            }
+            setActive(active)
+            return
+        }
+        styleChrome()
+    }
+
+    private fun styleChrome() {
         barView?.background = service.roundedBg(Palette.OVERLAY_BAR, 8f, Palette.STROKE, 1f)
         labelView?.setTextColor(Palette.OVERLAY_TEXT)
         styleSmallButton(swapButton)
         styleSmallButton(reloadButton)
-        val wv = webView ?: return
-        WebAppearance.apply(wv, Palette.isDark)
-        if (lastUrl.isNotBlank()) wv.reload()
     }
 
     fun destroy() {
@@ -172,10 +205,11 @@ class TranslateController(
             ).apply { marginStart = service.dp(3) }
         )
 
-        val wv = WebView(service)
+        val wv = WebView(WebAppearance.themedContext(service, Palette.isDark))
         webView = wv
         wv.setBackgroundColor(Palette.BG)
         val settings = wv.settings
+        settings.textZoom = textZoom
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
         settings.loadsImagesAutomatically = true

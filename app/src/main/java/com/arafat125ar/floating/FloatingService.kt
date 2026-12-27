@@ -796,11 +796,10 @@ class FloatingService : Service() {
 
     private fun refreshTextPanelVisibility() {
         textPanel?.visibility =
-            if (mode == Mode.BROWSER && textPanelOpen && !compactMode) View.VISIBLE else View.GONE
+            if (textPanelOpen && !compactMode) View.VISIBLE else View.GONE
     }
 
     private fun toggleTextPanel() {
-        if (mode != Mode.BROWSER) return
         textPanelOpen = !textPanelOpen
         refreshTextPanelVisibility()
         refreshTextZoomUi()
@@ -823,7 +822,8 @@ class FloatingService : Service() {
 
     private fun refreshTextZoomUi() {
         val controller = browser ?: return
-        textZoomLabel?.text = "${controller.effectiveTextZoom()}%"
+        val zoom = controller.effectiveTextZoom()
+        textZoomLabel?.text = "${zoom}%"
         val auto = SettingsStore.autoTextZoom(this)
         autoTextButton?.text = if (auto) "Auto ON" else "Auto OFF"
         autoTextButton?.background = roundedBg(
@@ -831,6 +831,8 @@ class FloatingService : Service() {
             6f
         )
         autoTextButton?.setTextColor(if (auto) Color.WHITE else Palette.OVERLAY_TEXT)
+        translate?.applyTextZoom(zoom)
+        notes?.applyTextZoom(zoom)
     }
 
     private fun handleBrowserStatus(tabId: Long, loading: Boolean, error: String?) {
@@ -914,10 +916,17 @@ class FloatingService : Service() {
         fullscreenExit?.background = roundedBg(0xCC000000.toInt(), 10f, 0x66FFFFFF, 1f)
         refreshModeButtons()
         refreshTabs()
-        refreshTextZoomUi()
         notes?.refreshTheme()
         translate?.refreshTheme()
         browser?.refreshTheme()
+        refreshTextZoomUi()
+        bubbleView?.background = GradientDrawable(
+            GradientDrawable.Orientation.TL_BR,
+            intArrayOf(Palette.MINT, Palette.ACCENT)
+        ).apply {
+            shape = GradientDrawable.OVAL
+            setStroke(dp(2), 0x88FFFFFF.toInt())
+        }
     }
 
     private fun registerScreenReceiver() {
@@ -1377,6 +1386,7 @@ class FloatingService : Service() {
         mode = newMode
         refreshModeButtons()
         refreshModeAreas()
+        refreshTextZoomUi()
         if (newMode == Mode.NOTES) notes?.onShown()
         if (newMode == Mode.TRANSLATE) translate?.onShown()
         updatePlaybackState()

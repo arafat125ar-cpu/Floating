@@ -3,7 +3,7 @@
 A lightweight personal floating browser for Android, built in native Kotlin with Android WebView (no third-party libraries) and released by GitHub Actions.
 
 - **Stage 1:** floating overlay window, bubble, Quick Settings tile, app on/off, synced state, running notification, permission/setup screen, crash log, browser tabs/bookmarks, media pause, RAM/cache handling.
-- **Stage 2 (current):** Notes, Translate, URL visit box on Floating Home, Download/Upload, app theme (Dark / Light / System) synced with page appearance, full settings (bookmarks, homepage, languages, theme, clear cache), polish.
+- **Stage 2 (current):** Notes, Translate, URL visit box on Floating Home, Download/Upload, app theme (Dark / Light / System) synced with page appearance, text resize in Browser/Translate/Notes, unlimited Notes, full settings (bookmarks, homepage, languages, theme, clear cache), polish.
 
 ## Download / install (Stage 2)
 
@@ -22,11 +22,11 @@ CI only proves that the Gradle build succeeded. It does not install or test the 
 - Compact top bar/toolbar/tab chips to save space in the floating window; the tab strip appears once 2+ tabs are open.
 - Move by dragging the `⠿` handle in the top bar; resize with the bottom-right `◢` handle.
 - Size is stored as fractions of the screen, position/size separately for portrait and landscape.
-- **Text size:** `Aa` opens A− / A+ (base 80–160%), Auto ON/OFF and Reset. Auto ON scales text with window width inside a controlled ±12% range (5% steps), so resizing never makes text jump dramatically.
+- **Text size:** `Aa` opens A− / A+ (base 80–160%), Auto ON/OFF and Reset. It works in **Browser** (WebView text zoom), **Translate** (WebView text zoom) and **Notes** (native note/list text scales). Auto ON scales text with window width inside a controlled ±12% range (5% steps), so resizing never makes text jump dramatically.
 - Minimize (`—`) turns the window into a draggable circular bubble (`F`); tap the bubble to restore.
 - Close (`✕`) turns the whole feature off and stops the service.
 - Mode switch: **Browser | Notes | Translate**. Browser media pauses when you switch away to Notes or Translate; returning resumes it. Browser toolbar/tab strip hide outside Browser mode.
-- **Notes:** up to 5 notes with title + body, auto-save while typing, delete, and blank-note cleanup. Notes are stored locally in app prefs.
+- **Notes:** unlimited notes (no cap) with title + body, auto-save while typing, delete, and blank-note cleanup. Notes are stored locally in app prefs.
 - **Translate:** Google Translate runs inside the Translate tab (no API key), with a language label, Swap and Reload buttons. Source/target languages are chosen in the main app settings. Switching away pauses its audio.
 
 ### Keyboard rule
@@ -61,8 +61,9 @@ CI only proves that the Gradle build succeeded. It does not install or test the 
 
 ### Appearance / theme
 - Main app has an **Appearance** card with **System**, **Dark** and **Light** (theme control lives only in the main app, not in the floating window).
-- Changing the theme re-themes the main app, floating window chrome, Notes, Translate's toolbar, and the built-in Floating Home page.
-- Web pages get a best-effort browser-page appearance sync: Chromium algorithmic darkening is allowed in Dark mode and disabled in Light mode (API 33+; legacy force-dark on API 29–32). Sites with their own theme control may still follow their own CSS.
+- Changing the theme re-themes the main app, floating window chrome, Notes, Translate, and the built-in Floating Home page.
+- WebView pages use a matching light/dark framework theme (`isLightTheme`) so `prefers-color-scheme` follows the selected app theme. Chromium algorithmic darkening is allowed in Dark mode and disabled in Light mode (API 33+; legacy force-dark best-effort on API 29–32). Sites with their own theme toggle may still follow their own CSS.
+- On theme change, open WebViews are recreated with the new theme and reload their current page so the page appearance updates immediately; tabs stay open.
 - System mode follows the Android dark theme and switches live when the system theme changes.
 
 ### Settings (main app)
@@ -108,10 +109,10 @@ The unique icon lives at `assets/app_icon.png` (1024×1024). `tools/generate_ico
   - `MainActivity.kt` — setup screen, app toggle, appearance, languages, bookmarks/homepage, cache, crash log
   - `FloatingService.kt` — foreground service, overlay window/bubble, geometry, keyboard rules, mode switching, theme sync, media pause
   - `BrowserController.kt` — tabs (one live WebView per tab), bookmark home + URL box, text zoom, fullscreen video, download/upload, cache, theme refresh
-  - `NotesStore.kt`, `NotesController.kt` — local notes (max 5), auto-save
+  - `NotesStore.kt`, `NotesController.kt` — local notes (unlimited), auto-save, text-size scaling
   - `TranslateController.kt`, `Languages.kt` — embedded Google Translate tab + language list
   - `FilePickerActivity.kt` — transparent system file-picker trampoline for WebView uploads
-  - `WebAppearance.kt` — best-effort WebView dark/light page sync
+  - `WebAppearance.kt` — themed WebView context + dark/light page appearance sync
   - `FloatingController.kt` — single source of truth for state, start/stop, tile refresh, live settings refresh
   - `FloatingTileService.kt` — Quick Settings tile
   - `SettingsStore.kt`, `OverlayGeometry.kt`, `CrashLogger.kt`, `FloatingApp.kt`, `Ui.kt`

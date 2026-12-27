@@ -13,7 +13,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 
-/** Notes tab: max 5 notes, title + body, debounced autosave, delete. No search or storage UI. */
+/** Notes tab: unlimited notes, title + body, debounced autosave, delete. No search or storage UI. */
 class NotesController(
     private val service: FloatingService,
     private val container: FrameLayout
@@ -23,6 +23,7 @@ class NotesController(
     private var editingId: Long? = null
     private var suppressWatcher = false
     private var savePending = false
+    private var textZoomPercent = 100
 
     private var listScroll: ScrollView? = null
     private var listContainer: LinearLayout? = null
@@ -48,6 +49,17 @@ class NotesController(
     }
 
     fun refreshTheme() {
+        rebuildKeepingEditor()
+    }
+
+    fun applyTextZoom(zoomPercent: Int) {
+        val clamped = zoomPercent.coerceIn(50, 250)
+        if (clamped == textZoomPercent) return
+        textZoomPercent = clamped
+        rebuildKeepingEditor()
+    }
+
+    private fun rebuildKeepingEditor() {
         flushPending()
         val currentId = editingId
         rebuildUi()
@@ -57,6 +69,13 @@ class NotesController(
         } else {
             showList()
         }
+    }
+
+    private fun scaledSp(base: Float): Float = (base * textZoomPercent / 100f).coerceAtLeast(6f)
+
+    private fun scaledPx(baseDp: Int): Int {
+        val base = service.dp(baseDp)
+        return maxOf(base, (base * textZoomPercent / 100f).toInt())
     }
 
     fun destroy() {
@@ -87,9 +106,9 @@ class NotesController(
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val title = service.makeText("Notes", 13f, Palette.OVERLAY_TEXT, bold = true)
+        val title = service.makeText("Notes", scaledSp(13f), Palette.OVERLAY_TEXT, bold = true)
         header.addView(title)
-        countLabel = service.makeText("", 10f, Palette.MUTED).apply {
+        countLabel = service.makeText("", scaledSp(10f), Palette.MUTED).apply {
             setPadding(service.dp(6), 0, 0, 0)
         }
         header.addView(countLabel)
@@ -104,7 +123,7 @@ class NotesController(
             newButton,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
-                service.dp(28)
+                scaledPx(28)
             )
         )
 
@@ -137,21 +156,21 @@ class NotesController(
             setPadding(0, service.dp(8), 0, 0)
         }
         val back = makeMiniButton("← List").apply { setOnClickListener { backToList() } }
-        val autoLabel = service.makeText("Auto-save", 9f, Palette.MUTED).apply {
+        val autoLabel = service.makeText("Auto-save", scaledSp(9f), Palette.MUTED).apply {
             gravity = Gravity.CENTER
         }
         val delete = makeMiniButton("Delete", danger = true).apply {
             setOnClickListener { deleteCurrent() }
         }
-        editorHeader.addView(back, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, service.dp(28)))
+        editorHeader.addView(back, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, scaledPx(28)))
         editorHeader.addView(autoLabel, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        editorHeader.addView(delete, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, service.dp(28)))
+        editorHeader.addView(delete, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, scaledPx(28)))
 
         val titleView = EditText(service).apply {
             hint = "Title"
             setSingleLine(true)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-            textSize = 14f
+            textSize = scaledSp(14f)
             setTextColor(Palette.TEXT)
             setHintTextColor(Palette.MUTED)
             background = service.roundedBg(Palette.SURFACE_2, 10f, Palette.STROKE, 1f)
@@ -163,7 +182,7 @@ class NotesController(
             inputType = InputType.TYPE_CLASS_TEXT or
                 InputType.TYPE_TEXT_FLAG_MULTI_LINE or
                 InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-            textSize = 13f
+            textSize = scaledSp(13f)
             setTextColor(Palette.TEXT)
             setHintTextColor(Palette.MUTED)
             setHorizontallyScrolling(false)
@@ -229,7 +248,7 @@ class NotesController(
     private fun makeMiniButton(label: String, danger: Boolean = false): TextView {
         return service.makeText(
             label,
-            10.5f,
+            scaledSp(10.5f),
             if (danger) Palette.DANGER else Palette.OVERLAY_TEXT,
             bold = true
         ).apply {
@@ -244,12 +263,11 @@ class NotesController(
     private fun renderList() {
         val list = listContainer ?: return
         list.removeAllViews()
-        countLabel?.text = "${notes.size}/${NotesStore.MAX_NOTES}"
-        newButton?.alpha = if (notes.size >= NotesStore.MAX_NOTES) 0.45f else 1f
+        countLabel?.text = notes.size.toString()
         if (notes.isEmpty()) {
             val empty = service.makeText(
                 "Kono note nei. + New chap diye prothom note likhun.",
-                12f,
+                scaledSp(12f),
                 Palette.MUTED
             ).apply {
                 gravity = Gravity.CENTER
@@ -275,7 +293,7 @@ class NotesController(
             }
             val title = service.makeText(
                 note.title.ifBlank { "Untitled" },
-                13f,
+                scaledSp(13f),
                 Palette.TEXT,
                 bold = true
             ).apply {
@@ -285,7 +303,7 @@ class NotesController(
             val previewText = note.body.trim().replace('\n', ' ').take(90)
             val preview = service.makeText(
                 previewText.ifBlank { "(empty)" },
-                11f,
+                scaledSp(11f),
                 Palette.MUTED
             ).apply {
                 setPadding(0, service.dp(3), 0, 0)
@@ -323,10 +341,6 @@ class NotesController(
 
     private fun createNewNote() {
         flushPending()
-        if (notes.size >= NotesStore.MAX_NOTES) {
-            service.showToast("Max 5 notes")
-            return
-        }
         val note = Note(nextId++, "", "", System.currentTimeMillis())
         notes.add(0, note)
         savePending = true
