@@ -88,7 +88,7 @@ Media is paused (JS pauses `<video>/<audio>`, then `WebView.onPause()` + `pauseT
 - switching from Browser to Notes or Translate (Translate audio also pauses when leaving Translate or minimizing/screen-off),
 - the screen turns off (`ACTION_SCREEN_OFF`).
 It resumes when returning to Browser/Translate in the visible window with the screen on.
-**YouTube resize behaviour:** YouTube (and its subdomains) keeps a native window-sized WebView whose meta viewport enforces a CSS-height floor of 420px (engage) / 450px (hold hysteresis), so playback does not pause when the floating window is resized small or wide. The floor is updated inside the page on resize, below-floor intermediate resize events are held back from YouTube, and the WebView itself stays at scale 1 with no transform or reload; other sites still use the full width and their own per-site settings.
+**YouTube resize behaviour:** YouTube (and its subdomains) keeps a native-height WebView whose meta viewport enforces a CSS-height floor of 420px (engage) / 450px (hold hysteresis), and on wide windows the WebView itself is capped to 0.95x the content height and centred so the CSS viewport always stays portrait (the rest of the width is empty on YouTube only). The floor is updated inside the page on resize, below-floor intermediate resize events are held back from YouTube, and the WebView itself stays at scale 1 with no transform or reload; other sites still use the full width and their own per-site settings.
 
 ### RAM / cache
 - All open tabs keep a WebView while floating window is ON (as requested). More open tabs means more RAM use, so close unneeded tabs to free memory.

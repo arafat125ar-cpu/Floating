@@ -5,12 +5,14 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 
 /**
- * YouTube CSS viewport floor without touching the WebView's view hierarchy.
+ * YouTube CSS viewport floor without expanding the WebView or applying a View transform.
  *
- * The WebView always stays at the real content-area size with scaleX/scaleY = 1. To keep the
- * page's CSS viewport at/above the 420/450 floor we update the page's meta viewport width and
- * scale (in CSS px). Chromium then resolves the page scale and layout viewport natively, so the
- * page still sees a 420+ CSS height while the rendered surface is the small window itself.
+ * The WebView stays at the real content height (and is width-capped to 0.95x height by
+ * BrowserController on wide windows so the CSS viewport is always portrait) with scaleX/scaleY =
+ * 1. To keep the page's CSS viewport at/above the 420/450 height floor we update the page's meta
+ * viewport width and scale (in CSS px). Chromium then resolves the page scale and layout viewport
+ * natively, so the page sees a 420+ CSS height while the rendered surface is the small window
+ * itself.
  *
  * Why the floor is maintained inside the renderer: the page-side capture resize listener runs
  * before YouTube's own resize listeners. When the native window shrinks, Chromium may briefly
@@ -424,10 +426,25 @@ object YoutubeViewport {
             api.write();
           };
 
+          api.wasBelowFloor = function() {
+            var needH = api.engaged ? (api.holdH > 0 ? api.holdH : api.minH) : api.minH;
+            var needW = api.engaged ? (api.holdW > 0 ? api.holdW : api.minW) : api.minW;
+            var nowH = window.innerHeight || 0;
+            var nowW = window.innerWidth || 0;
+            return (needH > 0 && nowH < needH - 0.5) ||
+              (needW > 0 && nowW < needW - 0.5);
+          };
+
           api.onResize = function(ev) {
+            // Check the size BEFORE syncing: applying the viewport meta can update
+            // window.innerHeight synchronously in some Chromium paths, but the resize that
+            // carried the sub-floor size must still be hidden from the page. The follow-up
+            // resize emitted after the meta takes effect has the floored size and is allowed.
+            var belowBefore = false;
+            try { belowBefore = api.wasBelowFloor(); } catch (e) {}
             try { api.sync(); } catch (e) {}
             try {
-              if (api.belowFloor() && ev) {
+              if (ev && (belowBefore || api.belowFloor())) {
                 ev.stopImmediatePropagation();
                 ev.cancelBubble = true;
               }

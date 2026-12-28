@@ -632,20 +632,38 @@ class BrowserController(
         val safeScale = minOf(heightScale, widthScale).coerceIn(0.2f, 1f)
 
         if (youtubeHost) {
-            // Never expand the WebView or apply a View transform for YouTube. Keep the real
-            // layout size and scale 1; the page's CSS viewport is handled by the meta viewport.
+            // Never expand the WebView height or apply a View transform for YouTube: the meta
+            // viewport keeps the CSS height at/above the 420/450 floor while the surface stays
+            // at the actual window height. On wide windows the WebView itself is capped to
+            // 0.95x the content height and centred, so the CSS viewport (whose aspect ratio
+            // equals the native WebView's) always stays portrait. YouTube pauses playback when
+            // it sees a landscape viewport, and this cap is applied natively before layout, so
+            // no resize can expose a landscape frame to the page.
+            val portraitCapWidth = (areaHeight * 0.95f).toInt().coerceAtLeast(1)
+            val cappedWidth = if (youtubeFloor) minOf(areaWidth, portraitCapWidth) else areaWidth
+            val wantWidth = if (cappedWidth < areaWidth) {
+                cappedWidth
+            } else {
+                FrameLayout.LayoutParams.MATCH_PARENT
+            }
+            val wantGravity = if (cappedWidth < areaWidth) {
+                android.view.Gravity.TOP or android.view.Gravity.CENTER_HORIZONTAL
+            } else {
+                android.view.Gravity.TOP or android.view.Gravity.START
+            }
             val lp = wv.layoutParams as? FrameLayout.LayoutParams
-            if (lp != null && (lp.width != FrameLayout.LayoutParams.MATCH_PARENT ||
+            if (lp != null && (lp.width != wantWidth ||
                     lp.height != FrameLayout.LayoutParams.MATCH_PARENT ||
                     lp.leftMargin != 0 || lp.topMargin != 0 ||
-                    lp.rightMargin != 0 || lp.bottomMargin != 0)) {
-                lp.width = FrameLayout.LayoutParams.MATCH_PARENT
+                    lp.rightMargin != 0 || lp.bottomMargin != 0 ||
+                    lp.gravity != wantGravity)) {
+                lp.width = wantWidth
                 lp.height = FrameLayout.LayoutParams.MATCH_PARENT
                 lp.leftMargin = 0
                 lp.topMargin = 0
                 lp.rightMargin = 0
                 lp.bottomMargin = 0
-                lp.gravity = android.view.Gravity.TOP or android.view.Gravity.START
+                lp.gravity = wantGravity
                 wv.layoutParams = lp
             }
             if (wv.scaleX != 1f || wv.scaleY != 1f) {
@@ -657,15 +675,16 @@ class BrowserController(
                 wv.pivotY = 0f
             }
             val enabled = youtubeFloor
+            val pageWidth = cappedWidth.coerceAtLeast(1)
             if (enabled && engaged) {
                 capScale[wv] = safeScale
                 // Ceil so rounding the CSS width can never put the resulting CSS height
-                // (cssWidth * areaHeight / areaWidth) below the 420/450 floor.
-                val cssWidth = ceil(areaWidth / (density * safeScale)).toInt().coerceAtLeast(1)
-                applyYoutubeViewport(wv, true, safeScale, areaWidth, areaHeight, cssWidth)
+                // (cssWidth * areaHeight / pageWidth) below the 420/450 floor.
+                val cssWidth = ceil(pageWidth / (density * safeScale)).toInt().coerceAtLeast(1)
+                applyYoutubeViewport(wv, true, safeScale, pageWidth, areaHeight, cssWidth)
             } else {
                 capScale.remove(wv)
-                applyYoutubeViewport(wv, enabled, 1f, areaWidth, areaHeight, 0)
+                applyYoutubeViewport(wv, enabled, 1f, pageWidth, areaHeight, 0)
             }
             return
         }
