@@ -27,6 +27,7 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import java.io.File
 import java.util.Locale
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
@@ -81,6 +82,8 @@ class BrowserController(
     private var customView: View? = null
     /** WebView -> scale currently applied by the YouTube CSS-height floor (hysteresis state). */
     private val capScale = java.util.WeakHashMap<WebView, Float>()
+    /** WebView -> last meta-viewport state ("cssWidth@scale", "0" = restored) for YouTube. */
+    private val youtubeViewportState = java.util.WeakHashMap<WebView, String>()
     private var customCallback: WebChromeClient.CustomViewCallback? = null
     private var lastCacheCheckAt = 0L
     private var windowWidthPx = 0
@@ -287,7 +290,7 @@ class BrowserController(
         applyTextZoomToAll(force = false)
     }
 
-    /** Re-applies the YouTube portrait width cap after the overlay window was resized. */
+    /** Re-applies the viewport floor after the overlay window was resized. */
     fun refreshContentWidth() {
         for ((id, wv) in webViews) {
             applyContentWidth(wv, tabUrl(id, wv))
@@ -595,8 +598,10 @@ class BrowserController(
      * cap flap. The page always sees at least 420px of height while the visible result still
      * fills the window exactly (no cropping, no side gaps).
      *
-     * Layout/transform only — no reload, no JS. Other sites stay MATCH_PARENT at scale 1 unless
-     * they have an enabled per-site config, and the video fullscreen layer also uses scale 1.
+     * YouTube uses the native page viewport (meta viewport width in CSS px) instead of expanding
+     * the WebView layout and applying a View scale transform; this keeps the render surface at the
+     * actual window size. Other sites stay MATCH_PARENT at scale 1 unless they have an enabled
+     * per-site config, and the video fullscreen layer also uses scale 1.
      */
     private fun applyContentWidth(wv: WebView, url: String?) {
         val parent = wv.parent as? View ?: return
@@ -604,8 +609,9 @@ class BrowserController(
         val areaHeight = parent.height
         if (areaWidth <= 0 || areaHeight <= 0) return
 
-        val youtube = customView == null && isYoutubeHost(url)
-        val siteConfig = if (customView == null && !youtube) siteViewportConfig(url) else null
+        val youtubeHost = isYoutubeHost(url)
+        val youtubeFloor = customView == null && youtubeHost
+        val siteConfig = if (customView == null && !youtubeHost) siteViewportConfig(url) else null
         val density = wv.resources.displayMetrics.density.takeIf { it > 0f } ?: 1f
         // Engage below the floor; once engaged keep the higher hold floor until the window passes
         // it, then release. Scale is continuous, so neither boundary produces a jump.
@@ -613,7 +619,7 @@ class BrowserController(
         val capHoldPx = (siteConfig?.holdCssHeightPx ?: 450) * density
         val widthFloorPx = (siteConfig?.minCssWidthPx ?: 0) * density
         val wasCapped = capScale[wv] != null
-        val heightEngaged = (youtube || siteConfig != null) &&
+        val heightEngaged = (youtubeFloor || siteConfig != null) &&
             areaHeight < (if (wasCapped) capHoldPx else capEngagePx)
         val widthEngaged = siteConfig != null && widthFloorPx > 0f && areaWidth < widthFloorPx
         val engaged = heightEngaged || widthEngaged
@@ -624,6 +630,44 @@ class BrowserController(
         }
         val widthScale = if (widthEngaged) minOf(1f, areaWidth / widthFloorPx) else 1f
         val safeScale = minOf(heightScale, widthScale).coerceIn(0.2f, 1f)
+
+        if (youtubeHost) {
+            // Never expand the WebView or apply a View transform for YouTube. Keep the real
+            // layout size and scale 1; the page's CSS viewport is handled by the meta viewport.
+            val lp = wv.layoutParams as? FrameLayout.LayoutParams
+            if (lp != null && (lp.width != FrameLayout.LayoutParams.MATCH_PARENT ||
+                    lp.height != FrameLayout.LayoutParams.MATCH_PARENT ||
+                    lp.leftMargin != 0 || lp.topMargin != 0 ||
+                    lp.rightMargin != 0 || lp.bottomMargin != 0)) {
+                lp.width = FrameLayout.LayoutParams.MATCH_PARENT
+                lp.height = FrameLayout.LayoutParams.MATCH_PARENT
+                lp.leftMargin = 0
+                lp.topMargin = 0
+                lp.rightMargin = 0
+                lp.bottomMargin = 0
+                lp.gravity = android.view.Gravity.TOP or android.view.Gravity.START
+                wv.layoutParams = lp
+            }
+            if (wv.scaleX != 1f || wv.scaleY != 1f) {
+                wv.scaleX = 1f
+                wv.scaleY = 1f
+            }
+            if (wv.pivotX != 0f || wv.pivotY != 0f) {
+                wv.pivotX = 0f
+                wv.pivotY = 0f
+            }
+            if (engaged) {
+                capScale[wv] = safeScale
+                // Ceil so rounding the CSS width can never put the resulting CSS height
+                // (cssWidth * areaHeight / areaWidth) below the 420/450 floor.
+                val cssWidth = ceil(areaWidth / (density * safeScale)).toInt().coerceAtLeast(1)
+                applyYoutubeViewport(wv, cssWidth, safeScale, areaWidth, areaHeight)
+            } else {
+                capScale.remove(wv)
+                applyYoutubeViewport(wv, 0, 1f, areaWidth, areaHeight)
+            }
+            return
+        }
 
         val lp = wv.layoutParams as? FrameLayout.LayoutParams ?: return
         val targetWidth: Int
@@ -665,6 +709,21 @@ class BrowserController(
             if (targetHeight == FrameLayout.LayoutParams.MATCH_PARENT) areaHeight else targetHeight,
             safeScale
         )
+    }
+
+    private fun applyYoutubeViewport(
+        wv: WebView,
+        cssWidth: Int,
+        safeScale: Float,
+        areaWidth: Int,
+        areaHeight: Int
+    ) {
+        val state = if (cssWidth > 0) "$cssWidth@$safeScale" else "0"
+        if (youtubeViewportState[wv] == state) return
+        youtubeViewportState[wv] = state
+        YoutubeViewport.apply(wv, cssWidth, safeScale)
+        val label = (wv as? DiagWebView)?.diagLabel ?: "webview"
+        DiagResize.onViewport(label, areaWidth, areaHeight, safeScale, cssWidth)
     }
 
     private fun tabUrl(tabId: Long, wv: WebView? = null): String? {
@@ -900,6 +959,8 @@ class BrowserController(
         val wv = webViews.remove(tabId) ?: return
         tabLoading.remove(tabId)
         tabErrors.remove(tabId)
+        capScale.remove(wv)
+        youtubeViewportState.remove(wv)
         safeDestroyView(wv)
     }
 
@@ -992,6 +1053,9 @@ class BrowserController(
                 if (view != null) {
                     applyContentWidth(view, url ?: view.url)
                     applyZoomToWebView(view, url ?: view.url)
+                    // A new document starts with its own unscaled viewport meta; force the next
+                    // commit/finish callback to apply the floor to the new page.
+                    youtubeViewportState.remove(view)
                 }
                 tabErrors.remove(tabId)
                 tabLoading[tabId] = true
@@ -1015,10 +1079,12 @@ class BrowserController(
             override fun onPageCommitVisible(view: WebView?, url: String?) {
                 super.onPageCommitVisible(view, url)
                 if (view != null && webViews[tabId] === view) {
-                    applyZoomToWebView(
-                        view,
-                        view.url ?: url ?: tabs.firstOrNull { it.id == tabId }?.url
-                    )
+                    val liveUrl = view.url ?: url ?: tabs.firstOrNull { it.id == tabId }?.url
+                    // The new document's viewport meta is ready now; force a fresh apply even
+                    // if a resize during loading already recorded the old document's state.
+                    youtubeViewportState.remove(view)
+                    applyContentWidth(view, liveUrl)
+                    applyZoomToWebView(view, liveUrl)
                 }
             }
 
@@ -1179,6 +1245,7 @@ class BrowserController(
         })
 
         installDiagScript(wv)
+        YoutubeViewport.install(wv)
 
         return wv
     }

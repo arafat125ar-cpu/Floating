@@ -53,6 +53,15 @@ object DiagResize {
         DiagLog.system("native-transform", "$label layout=${width}x$height scale=$scale")
     }
 
+    fun onViewport(label: String, width: Int, height: Int, scale: Float, cssWidth: Int) {
+        lastCapLabel = "$label ${width}x$height viewport=$cssWidth"
+        lastCapWidth = width
+        DiagLog.system(
+            "native-viewport",
+            "$label layout=${width}x$height scale=$scale cssWidth=$cssWidth"
+        )
+    }
+
     fun describeLast(): String {
         if (lastW <= 0 || lastH <= 0) return "lastResize=none"
         val age = (System.currentTimeMillis() - lastAt).coerceAtLeast(0)

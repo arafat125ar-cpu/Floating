@@ -69,6 +69,7 @@ object DiagLog {
         "webview-size",
         "window-resize",
         "native-cap",
+        "native-viewport",
         "resize-state"
     )
 
