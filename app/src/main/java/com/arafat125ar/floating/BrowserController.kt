@@ -847,7 +847,7 @@ class BrowserController(
                 if (webViews[tabId] !== view) return
                 val current = tabs.firstOrNull { it.id == tabId } ?: return
                 updateTabUrlFromWeb(current, url)
-                applyContentWidth(view, url)
+                if (view != null) applyContentWidth(view, url ?: view.url)
                 tabErrors.remove(tabId)
                 tabLoading[tabId] = true
                 if (tabId == activeId) notifyStatus(tabId)
@@ -878,8 +878,8 @@ class BrowserController(
                 super.onPageFinished(view, url)
                 if (webViews[tabId] !== view) return
                 // Content area is fully measured now; apply the cap with the real size.
-                if (view != null) applyContentWidth(view, url ?: view.url)
                 if (view != null) {
+                    applyContentWidth(view, url ?: view.url)
                     WebZoom.apply(
                         view,
                         effectiveTextZoom(),
@@ -889,7 +889,7 @@ class BrowserController(
                 }
                 val current = tabs.firstOrNull { it.id == tabId } ?: return
                 updateTabUrlFromWeb(current, url)
-                applyContentWidth(view, url ?: view.url)
+                if (view != null) applyContentWidth(view, url ?: view.url)
                 val pageTitle = view?.title
                 current.title = if (current.home) {
                     "Home"
