@@ -30,6 +30,7 @@ import android.provider.Settings
 import android.util.DisplayMetrics
 import android.view.Display
 import android.view.Gravity
+import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -660,11 +661,69 @@ class FloatingService : Service() {
                         saveGeometryFromParams()
                         browser?.updateTextZoomForWidth(params.width)
                         refreshTextZoomUi()
+                    } else if (event.actionMasked == MotionEvent.ACTION_UP) {
+                        // A plain tap on the grip (no drag) is forwarded to whatever is under it.
+                        // In tiny windows this corner can cover YouTube's fullscreen button.
+                        forwardResizeTap(view, event)
                     }
                     true
                 }
                 else -> false
             }
+        }
+    }
+
+    private fun forwardResizeTap(handle: View, event: MotionEvent) {
+        val root = rootView ?: return
+        val localX = handle.left + event.x
+        val localY = handle.top + event.y
+        var target: View? = null
+        for (i in root.childCount - 1 downTo 0) {
+            val child = root.getChildAt(i)
+            if (child === handle || child.visibility != View.VISIBLE) continue
+            val x = localX - child.left
+            val y = localY - child.top
+            if (x >= 0f && y >= 0f && x < child.width && y < child.height) {
+                target = child
+                break
+            }
+        }
+        val targetView = target ?: return
+        val tx = localX - targetView.left
+        val ty = localY - targetView.top
+        val down = syntheticTouch(event, MotionEvent.ACTION_DOWN, tx, ty)
+        val up = syntheticTouch(event, MotionEvent.ACTION_UP, tx, ty)
+        try {
+            targetView.dispatchTouchEvent(down)
+            targetView.dispatchTouchEvent(up)
+            DiagLog.event(
+                "resize-tap",
+                "forwarded tap to ${targetView.javaClass.simpleName} at ${tx.toInt()},${ty.toInt()}"
+            )
+        } catch (t: Throwable) {
+            CrashLogger.log(this, "FloatingService.forwardResizeTap", t)
+        } finally {
+            down.recycle()
+            up.recycle()
+        }
+    }
+
+    private fun syntheticTouch(
+        source: MotionEvent,
+        action: Int,
+        x: Float,
+        y: Float
+    ): MotionEvent {
+        val time = if (action == MotionEvent.ACTION_DOWN) source.downTime else source.eventTime
+        return MotionEvent.obtain(
+            source.downTime,
+            time,
+            action,
+            x,
+            y,
+            source.metaState
+        ).apply {
+            this.source = InputDevice.SOURCE_TOUCHSCREEN
         }
     }
 
