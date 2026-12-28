@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.res.Configuration
 import android.net.Uri
 import android.util.Base64
+import java.net.URI
 
 data class Bookmark(val title: String, val url: String)
 
@@ -174,7 +175,9 @@ object SettingsStore {
         if (raw.isNullOrBlank()) return result
         try {
             val root = org.json.JSONObject(raw)
-            for (key in root.keySet()) {
+            val keys = root.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
                 val obj = root.optJSONObject(key) ?: continue
                 result[key] = SiteViewportConfig(
                     enabled = obj.optBoolean("enabled", true),
