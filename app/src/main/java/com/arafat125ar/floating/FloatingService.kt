@@ -1200,8 +1200,8 @@ class FloatingService : Service() {
             val callback = object : AudioManager.AudioPlaybackCallback() {
                 override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>?) {
                     val summary = configs?.joinToString(",") { cfg ->
-                        "usage=${cfg.audioAttributes.usage} content=${cfg.audioAttributes.contentType}" +
-                            " state=${cfg.playerState}"
+                        val attrs = cfg.audioAttributes
+                        "usage=${attrs.usage} content=${attrs.contentType} active=${cfg.isActive}"
                     } ?: "none"
                     DiagLog.add("audio-playback", "active configs=[$summary] isMusicActive=${am.isMusicActive}")
                 }
