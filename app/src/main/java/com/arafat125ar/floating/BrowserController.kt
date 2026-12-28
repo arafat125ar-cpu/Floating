@@ -656,15 +656,16 @@ class BrowserController(
                 wv.pivotX = 0f
                 wv.pivotY = 0f
             }
-            if (engaged) {
+            val enabled = youtubeFloor
+            if (enabled && engaged) {
                 capScale[wv] = safeScale
                 // Ceil so rounding the CSS width can never put the resulting CSS height
                 // (cssWidth * areaHeight / areaWidth) below the 420/450 floor.
                 val cssWidth = ceil(areaWidth / (density * safeScale)).toInt().coerceAtLeast(1)
-                applyYoutubeViewport(wv, cssWidth, safeScale, areaWidth, areaHeight)
+                applyYoutubeViewport(wv, true, safeScale, areaWidth, areaHeight, cssWidth)
             } else {
                 capScale.remove(wv)
-                applyYoutubeViewport(wv, 0, 1f, areaWidth, areaHeight)
+                applyYoutubeViewport(wv, enabled, 1f, areaWidth, areaHeight, 0)
             }
             return
         }
@@ -711,19 +712,30 @@ class BrowserController(
         )
     }
 
+    /**
+     * Only configures the in-page controller on lifecycle/fullscreen changes. Per-drag resizing
+     * is handled by the page's own capture resize listener, so dragging never queues JS IPC.
+     */
     private fun applyYoutubeViewport(
         wv: WebView,
-        cssWidth: Int,
+        enabled: Boolean,
         safeScale: Float,
         areaWidth: Int,
-        areaHeight: Int
+        areaHeight: Int,
+        cssWidth: Int
     ) {
-        val state = if (cssWidth > 0) "$cssWidth@$safeScale" else "0"
+        val state = if (enabled) "enabled" else "disabled"
         if (youtubeViewportState[wv] == state) return
         youtubeViewportState[wv] = state
-        YoutubeViewport.apply(wv, cssWidth, safeScale)
+        YoutubeViewport.configure(wv, enabled)
         val label = (wv as? DiagWebView)?.diagLabel ?: "webview"
-        DiagResize.onViewport(label, areaWidth, areaHeight, safeScale, cssWidth)
+        DiagResize.onViewport(
+            label,
+            areaWidth,
+            areaHeight,
+            if (enabled) safeScale else 1f,
+            if (enabled) cssWidth else 0
+        )
     }
 
     private fun tabUrl(tabId: Long, wv: WebView? = null): String? {
@@ -1051,11 +1063,11 @@ class BrowserController(
                 DiagLog.event("native-url", "onPageStarted tab$tabId $url")
                 updateTabUrlFromWeb(current, url)
                 if (view != null) {
-                    applyContentWidth(view, url ?: view.url)
-                    applyZoomToWebView(view, url ?: view.url)
                     // A new document starts with its own unscaled viewport meta; force the next
                     // commit/finish callback to apply the floor to the new page.
                     youtubeViewportState.remove(view)
+                    applyContentWidth(view, url ?: view.url)
+                    applyZoomToWebView(view, url ?: view.url)
                 }
                 tabErrors.remove(tabId)
                 tabLoading[tabId] = true
@@ -1091,8 +1103,9 @@ class BrowserController(
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 if (webViews[tabId] !== view) return
-                // Content area is fully measured now; apply the cap with the real size.
+                // Content area is fully measured now; make sure the page controller is enabled.
                 if (view != null) {
+                    youtubeViewportState.remove(view)
                     applyContentWidth(view, url ?: view.url)
                     if (WebZoom.isVideoHost(view.url ?: url)) {
                         // Guarded by __floatingDiagInstalled / __floatingWrapped, so a second run
