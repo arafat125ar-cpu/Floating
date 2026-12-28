@@ -1433,7 +1433,7 @@ class FloatingService : Service() {
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
         }
-        val webBox = FrameLayout(this).apply {
+        val webBox = WebContainer(this).apply {
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT

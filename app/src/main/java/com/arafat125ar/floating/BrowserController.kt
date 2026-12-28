@@ -98,6 +98,12 @@ class BrowserController(
     val desktopActive: Boolean get() = activeTab?.desktop == true
     val tabCount: Int get() = tabs.size
 
+    init {
+        (webContainer as? WebContainer)?.beforeMeasure = { width, height ->
+            if (!destroyed) constrainYoutubeForMeasure(width, height)
+        }
+    }
+
     fun start() {
         if (destroyed) return
         if (tabs.isEmpty()) {
@@ -591,12 +597,50 @@ class BrowserController(
     }
 
     /**
-     * YouTube pauses a playing video from its own resize listener when the page's CSS viewport
-     * height gets small. With a 340px floor the player still paused at 340-345px, so the floor is
-     * 420px, with hysteresis: the scaled layout engages below 420px and stays engaged until the
-     * window is comfortably taller (450px), so small resizes near the boundary cannot make the
-     * cap flap. The page always sees at least 420px of height while the visible result still
-     * fills the window exactly (no cropping, no side gaps).
+     * Applies the portrait width cap to YouTube children inside the container's measure pass.
+     * Resizing the overlay window changes the parent size before any posted callback runs, so
+     * updating layout params here prevents a transient landscape WebView frame during a drag.
+     * Mutating the existing LayoutParams in place is enough because the parent is about to
+     * measure its children and this pass is already triggered by the size change.
+     */
+    private fun constrainYoutubeForMeasure(areaWidth: Int, areaHeight: Int) {
+        if (customView != null || areaWidth <= 0 || areaHeight <= 0) return
+        val portraitCap = (areaHeight * 0.95f).toInt().coerceAtLeast(1)
+        val cappedWidth = minOf(areaWidth, portraitCap)
+        val wantWidth = if (cappedWidth < areaWidth) {
+            cappedWidth
+        } else {
+            FrameLayout.LayoutParams.MATCH_PARENT
+        }
+        val wantGravity = if (cappedWidth < areaWidth) {
+            android.view.Gravity.TOP or android.view.Gravity.CENTER_HORIZONTAL
+        } else {
+            android.view.Gravity.TOP or android.view.Gravity.START
+        }
+        for ((id, wv) in webViews) {
+            if (!isYoutubeHost(tabUrl(id, wv))) continue
+            val lp = wv.layoutParams as? FrameLayout.LayoutParams ?: continue
+            lp.width = wantWidth
+            lp.height = FrameLayout.LayoutParams.MATCH_PARENT
+            lp.leftMargin = 0
+            lp.topMargin = 0
+            lp.rightMargin = 0
+            lp.bottomMargin = 0
+            lp.gravity = wantGravity
+            if (wv.scaleX != 1f) wv.scaleX = 1f
+            if (wv.scaleY != 1f) wv.scaleY = 1f
+            if (wv.pivotX != 0f) wv.pivotX = 0f
+            if (wv.pivotY != 0f) wv.pivotY = 0f
+        }
+    }
+
+    /**
+     * YouTube pauses a playing video from its own resize/timeupdate handlers when the page's CSS
+     * viewport height gets small or when its resize handler mistakes a small floating window for
+     * picture-in-picture. The floor is 420px with 450px hold hysteresis so small resizes near the
+     * boundary cannot make the cap flap; the in-page script also keeps outer dimensions above
+     * YouTube's PiP ratio. The page always sees at least 420px of height while the visible result
+     * still fills the window exactly (no cropping, no side gaps).
      *
      * YouTube uses the native page viewport (meta viewport width in CSS px) instead of expanding
      * the WebView layout and applying a View scale transform; this keeps the render surface at the
@@ -675,16 +719,17 @@ class BrowserController(
                 wv.pivotY = 0f
             }
             val enabled = youtubeFloor
+            val pipGuard = customView == null
             val pageWidth = cappedWidth.coerceAtLeast(1)
             if (enabled && engaged) {
                 capScale[wv] = safeScale
                 // Ceil so rounding the CSS width can never put the resulting CSS height
                 // (cssWidth * areaHeight / pageWidth) below the 420/450 floor.
                 val cssWidth = ceil(pageWidth / (density * safeScale)).toInt().coerceAtLeast(1)
-                applyYoutubeViewport(wv, true, safeScale, pageWidth, areaHeight, cssWidth)
+                applyYoutubeViewport(wv, true, safeScale, pageWidth, areaHeight, cssWidth, pipGuard)
             } else {
                 capScale.remove(wv)
-                applyYoutubeViewport(wv, enabled, 1f, pageWidth, areaHeight, 0)
+                applyYoutubeViewport(wv, enabled, 1f, pageWidth, areaHeight, 0, pipGuard)
             }
             return
         }
@@ -741,12 +786,13 @@ class BrowserController(
         safeScale: Float,
         areaWidth: Int,
         areaHeight: Int,
-        cssWidth: Int
+        cssWidth: Int,
+        pipGuard: Boolean
     ) {
-        val state = if (enabled) "enabled" else "disabled"
+        val state = (if (enabled) "enabled" else "disabled") + ":" + (if (pipGuard) "1" else "0")
         if (youtubeViewportState[wv] == state) return
         youtubeViewportState[wv] = state
-        YoutubeViewport.configure(wv, enabled)
+        YoutubeViewport.configure(wv, enabled, pipGuard = pipGuard)
         val label = (wv as? DiagWebView)?.diagLabel ?: "webview"
         DiagResize.onViewport(
             label,

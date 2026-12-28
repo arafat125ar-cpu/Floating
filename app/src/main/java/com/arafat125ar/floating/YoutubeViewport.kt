@@ -25,6 +25,11 @@ import androidx.webkit.WebViewFeature
  * The original meta content is remembered per element and restored as soon as the floor
  * disengages (or during native video fullscreen). The MutationObserver watches only <head> for
  * viewport meta changes so YouTube's frequent DOM updates cannot cause extra relayouts.
+ *
+ * The same script also guards YouTube's own "small window means picture-in-picture" check by
+ * reporting virtual window.outerWidth/outerHeight values large enough to stay above its ratio;
+ * otherwise a small floating window gets paused on timeupdate. Real values are returned during
+ * video fullscreen so fullscreen sizing stays untouched.
  */
 object YoutubeViewport {
     const val MIN_CSS_HEIGHT = 420
@@ -61,6 +66,127 @@ object YoutubeViewport {
           api.timer = null;
           api.lastW = 0;
           api.lastH = 0;
+          api.pipGuard = false;
+          api.pipGuardEnabled = true;
+          api.rawOuterW = null;
+          api.rawOuterH = null;
+
+          /*
+           * YouTube's resize handler (base.js) marks the player as picture-in-picture when the
+           * window's outer area is a small fraction of the screen area (0.30 in the current
+           * experiment config, 0.33 as the code default):
+           *   outerWidth*outerHeight / max(screen.width*screen.height, outer area) < ratio
+           * It then calls pauseVideo() from its timeupdate handler unless the video is
+           * backgroundable. A small floating window always hits that ratio, so report a
+           * virtual outer size large enough (0.40 ratio) to stay safely above it. Values are
+           * real during video fullscreen so YouTube's Android fullscreen sizing is unaffected.
+           */
+          api.readOuter = function() {
+            var w = 0;
+            var h = 0;
+            try {
+              if (api.rawOuterW) w = Number(api.rawOuterW.call(window));
+            } catch (e) {}
+            try {
+              if (api.rawOuterH) h = Number(api.rawOuterH.call(window));
+            } catch (e) {}
+            if (!(w > 0)) {
+              try { w = Number(window.innerWidth) || 0; } catch (e) {}
+            }
+            if (!(h > 0)) {
+              try { h = Number(window.innerHeight) || 0; } catch (e) {}
+            }
+            return { w: w, h: h };
+          };
+
+          api.virtualOuter = function() {
+            var raw = api.readOuter();
+            if (!api.pipGuardEnabled) return raw;
+            try {
+              if (document.fullscreenElement || document.webkitFullscreenElement) return raw;
+            } catch (e) {}
+            try {
+              var sw = Number(window.screen && window.screen.width) || 0;
+              var sh = Number(window.screen && window.screen.height) || 0;
+              if (sw > 0 && sh > 0 && raw.w > 0 && raw.h > 0) {
+                var need = 0.40 * sw * sh;
+                var area = raw.w * raw.h;
+                if (area < need) {
+                  var f = Math.sqrt(need / area);
+                  return { w: Math.ceil(raw.w * f), h: Math.ceil(raw.h * f) };
+                }
+              }
+            } catch (e) {}
+            return raw;
+          };
+
+          api.captureOuterGetter = function(name) {
+            try {
+              var d = Object.getOwnPropertyDescriptor(window, name);
+              if (d && typeof d.get === 'function') return d.get;
+              if (d && 'value' in d) {
+                var ownValue = d.value;
+                return function() { return ownValue; };
+              }
+            } catch (e) {}
+            try {
+              var proto = window.Window && window.Window.prototype;
+              if (!proto) {
+                try { proto = Object.getPrototypeOf(window); } catch (e) {}
+              }
+              if (proto) {
+                var pd = Object.getOwnPropertyDescriptor(proto, name);
+                if (pd && typeof pd.get === 'function') return pd.get;
+                if (pd && 'value' in pd) {
+                  var protoValue = pd.value;
+                  return function() { return protoValue; };
+                }
+              }
+            } catch (e) {}
+            return null;
+          };
+
+          api.installPipGuard = function() {
+            if (api.pipGuard) return;
+            api.pipGuard = true;
+            try {
+              api.rawOuterW = api.captureOuterGetter('outerWidth');
+              api.rawOuterH = api.captureOuterGetter('outerHeight');
+            } catch (e) {}
+            function defineOuter(name, isWidth, fallback) {
+              var getter = function() {
+                try {
+                  var v = api.virtualOuter();
+                  return isWidth ? v.w : v.h;
+                } catch (e) {
+                  try { return fallback ? fallback.call(window) : 0; } catch (e2) { return 0; }
+                }
+              };
+              try {
+                Object.defineProperty(window, name, {
+                  configurable: true,
+                  enumerable: true,
+                  get: getter
+                });
+                return true;
+              } catch (e) {
+                try {
+                  var proto = window.Window && window.Window.prototype;
+                  if (proto) {
+                    Object.defineProperty(proto, name, {
+                      configurable: true,
+                      enumerable: true,
+                      get: getter
+                    });
+                    return true;
+                  }
+                } catch (e2) {}
+                return false;
+              }
+            }
+            defineOuter('outerWidth', true, api.rawOuterW);
+            defineOuter('outerHeight', false, api.rawOuterH);
+          };
 
           api.isViewportMeta = function(el) {
             return !!el && el.nodeType === 1 && el.tagName === 'META' &&
@@ -336,13 +462,25 @@ object YoutubeViewport {
                     try {
                       if (window.visualViewport) vv = window.visualViewport.scale.toFixed(3);
                     } catch (e) {}
+                    var rawOuter = { w: 0, h: 0 };
+                    var virtOuter = { w: 0, h: 0 };
+                    var scr = { w: 0, h: 0 };
+                    try { rawOuter = api.readOuter(); } catch (e) {}
+                    try { virtOuter = api.virtualOuter(); } catch (e) {}
+                    try {
+                      scr.w = window.screen.width;
+                      scr.h = window.screen.height;
+                    } catch (e) {}
                     b.event('[viewport] apply target=' + api.target +
                       ' scale=' + api.scale +
                       ' engaged=' + api.engaged +
                       ' native=' + Math.round(api.lastW) + 'x' + Math.round(api.lastH) +
                       ' meta=' + (m ? m.getAttribute('content') : 'none') +
                       ' inner=' + window.innerWidth + 'x' + window.innerHeight +
-                      ' vv=' + vv);
+                      ' vv=' + vv +
+                      ' outer=' + Math.round(rawOuter.w) + 'x' + Math.round(rawOuter.h) +
+                      ' virtualOuter=' + Math.round(virtOuter.w) + 'x' + Math.round(virtOuter.h) +
+                      ' screen=' + scr.w + 'x' + scr.h);
                   }
                 } catch (e) {}
               }, 250);
@@ -416,14 +554,21 @@ object YoutubeViewport {
             }
           };
 
-          api.configure = function(enabled, minH, holdH) {
+          api.configure = function(enabled, minH, holdH, pipGuard) {
+            var prevGuard = api.pipGuardEnabled;
             api.enabled = !!enabled;
+            api.pipGuardEnabled = (typeof pipGuard === 'undefined') ? true : !!pipGuard;
             minH = Number(minH);
             holdH = Number(holdH);
             if (isFinite(minH) && minH > 0) api.minH = minH;
             if (isFinite(holdH) && holdH > 0) api.holdH = holdH;
             api.sync();
             api.write();
+            if (!prevGuard && api.pipGuardEnabled) {
+              // Fullscreen exit can happen without a resize. Re-run YouTube's resize listener
+              // with the guard active so any fullscreen-time PiP state is cleared.
+              try { window.dispatchEvent(new Event('resize')); } catch (e) {}
+            }
           };
 
           api.wasBelowFloor = function() {
@@ -464,6 +609,8 @@ object YoutubeViewport {
           };
 
           window.__floatingYoutubeViewport = api;
+
+          api.installPipGuard();
 
           try {
             window.addEventListener('resize', api.onResize, true);
@@ -509,9 +656,15 @@ object YoutubeViewport {
      * are handled inside the page by the capture resize listener, so this is only called on
      * page lifecycle changes, tab switches, fullscreen changes and settings refreshes.
      */
-    fun configure(wv: WebView, enabled: Boolean, minCssHeight: Int = MIN_CSS_HEIGHT, holdCssHeight: Int = HOLD_CSS_HEIGHT) {
+    fun configure(
+        wv: WebView,
+        enabled: Boolean,
+        minCssHeight: Int = MIN_CSS_HEIGHT,
+        holdCssHeight: Int = HOLD_CSS_HEIGHT,
+        pipGuard: Boolean = true
+    ) {
         try {
-            val args = "${if (enabled) 1 else 0},$minCssHeight,$holdCssHeight"
+            val args = "${if (enabled) 1 else 0},$minCssHeight,$holdCssHeight,${if (pipGuard) 1 else 0}"
             val fast = "(function(){try{var a=window.__floatingYoutubeViewport;" +
                 "if(!a)return 0;a.configure($args);return 1;}catch(e){return 0;}})()"
             wv.evaluateJavascript(fast) { result ->
