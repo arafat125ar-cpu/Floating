@@ -1,0 +1,133 @@
+# Floating
+
+A lightweight personal floating browser for Android, built in native Kotlin with Android WebView (no third-party libraries) and released by GitHub Actions.
+
+- **Stage 1:** floating overlay window, bubble, Quick Settings tile, app on/off, synced state, running notification, permission/setup screen, crash log, browser tabs/bookmarks, media pause, RAM/cache handling.
+- **Stage 2:** Notes with preview + full-note copy, Translate, URL visit box on Floating Home, Download/Upload, in-window text select/copy/paste toolbar across Browser/Notes/Translate, app theme (Dark / Light / System) synced with page appearance, wide-range text resize with configurable step, unlimited Notes, full settings (bookmarks, homepage, languages, theme, clear cache), polish.
+- **Build 13 additions:** whole-page zoom (text + buttons + images + layout) in Browser and Translate, overlay chrome / Notes / Translate controls scaling with Aa, Browser fullscreen-webview button with three overlay controls (close, minimize, exit fullscreen), colored close (red) / minimize (yellow), icon-only Browser/Notes/Translate mode buttons, and guidance for Android's system overlay notification.
+- **Build 14 fixes:** working Auto ON/OFF with clear recalculation and wider clickable mode-icon tabs up to the Aa button.
+- **Build 15 fixes:** resize-target mode button (**T+U / Text / UI**) moved into the `Aa` panel with A− / A+ / Auto / Reset, text and UI zoom stored separately so switching mode never changes either value.
+- **Build 16 fixes:** repaired the Build 15 huge default text/UI bug (wrong T+U page-zoom multiplier) and added a one-time safe zoom reset; live window resize is restored (no lag).
+- **Build 17:** four independent Aa modes — **T+W** (web text + elements), **T** (web text), **W** (web elements), **UI** (floating-window + Notes UI).
+- **Build 18:** UI mode now resizes text, padding, margins and button boxes together from one synchronised factor, so the floating window and Notes scale as one controllable unit. Web modes still never resize the floating UI.
+- **Build 19 (YouTube resize fix):** YouTube pauses a playing video when its viewport turns landscape, so on `youtube.com` and its subdomains the WebView is capped to at most 0.95x its height in width and centred; the rest of the window width stays empty. No reload, no JS, no crop. All other sites still fill the full width.
+
+## Download / install
+
+1. Open **Releases** on the right side of the repository.
+2. Download the latest `Floating-<version>-build-<run>.apk`.
+3. Install it on the phone (allow "Install unknown apps" for the browser/file manager you use).
+4. Open **Floating** → allow **Overlay** and **Notifications**.
+5. On HyperOS also open **App info > Battery saver > No restrictions** and enable **Autostart** if available. If Android blocks permissions for a sideloaded app, use **App info > 3-dot menu > Allow restricted settings**.
+
+CI only proves that the Gradle build succeeded. It does not install or test the APK on a device; please test on your Redmi 15 4G (Android 16 / HyperOS 3) and report issues.
+
+## What is in Floating (Stage 1 + Stage 2)
+
+### Floating window
+- Own overlay window (`TYPE_APPLICATION_OVERLAY`), because HyperOS floating window is not supported on this phone.
+- Compact top bar/toolbar/tab chips to save space in the floating window; the tab strip appears once 2+ tabs are open.
+- Move by dragging the `⠿` handle in the top bar; resize with the bottom-right `◢` handle. Open `Aa` to find the **T+W / T / W / UI** button, which changes which parts scale.
+- Size is stored as fractions of the screen, position/size separately for portrait and landscape.
+- **Text & UI size:** `Aa` opens A− / A+ (base 30–300%, effective zoom 20–500%), Auto ON/OFF and Reset. The mode button cycles **T+W** (web text + element buttons/images/layout), **T** (web text only), **W** (web elements only, text unchanged), and **UI** (floating-window chrome and Notes scale text, padding, margins and buttons together). Web modes never scale the floating window chrome. Text, web-element and UI values are stored independently, so switching mode never changes an existing size. In **Browser** and **Translate**, CSS zoom scales web elements while an inverse native text zoom keeps net text on the stored text value; **Notes** follows the UI text zoom. The A− / A+ step is configurable in the main app Settings (1–50%, default **5%**). **Auto ON** recalculates web zoom from the window width (0.75–1.35x, 1% steps); **Auto OFF** keeps the base zoom fixed.
+- **Text select / copy / paste:** long-press text anywhere in the floating window (Browser pages, Notes preview/editor, Translate) to select it; the Copy / Cut / Paste / Select all menu appears inside the floating window itself (the overlay has no Activity action-mode bar) and stays above the content. Tap the menu buttons to act, or `✕` to close.
+- Minimize (`—`, yellow) turns the window into a draggable circular bubble (`F`); tap the bubble to restore.
+- Close (`✕`, red) turns the whole feature off and stops the service.
+- Mode switch: **🌐 Browser | 📝 Notes | 文A Translate** (icon-only tabs; the three tab hit areas flex to fill all space up to the Aa button). Browser media pauses when you switch away to Notes or Translate; returning resumes it. Browser toolbar/tab strip hide outside Browser mode.
+- **Browser fullscreen webview:** the toolbar's **Full** button hides the top bar, toolbar and tab strip so the WebView fills the whole floating window. Only three controls remain on top: red close (`✕`), yellow minimize (`—`), and **Exit** (restores the previous layout/panel state). Switching mode, minimizing or closing also exits fullscreen webview mode.
+- **Notes:** unlimited notes (no cap) with title + body. Tapping a note in the list opens a read-only **preview** first (selectable text); **Edit** opens the editor, **Copy** copies the full title + body, and **← List** goes back. Auto-save while typing, delete, and blank-note cleanup. Notes are stored locally in app prefs.
+- **Translate:** Google Translate runs inside the Translate tab (no API key), with a language label, Swap and Reload buttons. Source/target languages are chosen in the main app settings. Switching away pauses its audio.
+
+### Keyboard rule
+- Keyboard works in overlay inputs (the overlay window is focusable and uses `adjustResize`).
+- **Only when the keyboard opens while in landscape:** the browser toolbar becomes smaller and the tab strip hides. It restores when the keyboard closes.
+- Rotating the phone alone does not change the toolbar/tab-strip mode; it only restores that orientation's window geometry.
+
+### On/off and sync
+- Quick Settings tile **Floating window** toggles the window on/off.
+- The main app has the same **Turn ON / Turn OFF** button.
+- State is stored in one place (`FloatingController`), broadcast to the app, and pushed to the tile via `TileService.requestListeningState`, so tile ↔ app ↔ window stay in sync.
+- While ON: foreground service + ongoing notification "Floating window cholche" with no Stop button.
+- Turning OFF stops the service completely and removes the notification, windows and bubble.
+- **Second (Android System) notification:** Android itself posts "Floating is displaying over other apps" from the `android` package because an overlay window is active. Apps cannot cancel another package's notification programmatically, so Floating keeps only its own single foreground notification. On the phone, open **Android System notifications** from the setup card (or Settings > Apps > Android System > Notifications) and turn off the **Display over other apps** channel to leave only the Floating notification.
+
+### Permissions, setup, crash log
+- Main screen shows live status for overlay and notification permissions with buttons to grant/open settings.
+- Guidance for HyperOS battery restrictions and Android "Restricted settings" for sideloaded apps.
+- Crash logs are saved to the app-private file `files/crash_log.txt` (uncaught Java/Kotlin exceptions and service errors, up to 128 KB). **Copy crash log** copies the saved text to the clipboard. Native WebView/Chromium renderer crashes cannot always be caught by the Java handler; renderer death is logged via `onRenderProcessGone` where possible.
+
+### Browser
+- Multiple tabs (up to 8), compact tab strip with per-tab close, new tab, back/forward/reload/home, desktop mode per tab.
+- Start page is the built-in **Floating Home** bookmark page (follows the app theme, visible offline); a custom homepage URL can be set in the main app, leave it empty to use the bookmark page. Bookmarks are added/deleted/set-home from the main app.
+- On Floating Home, after the bookmark cards there is a **Visit a URL** box: type a domain or full URL (https:// is added automatically for bare domains) and tap **Go** to open it in the same tab.
+- While the floating window is ON, **every open tab keeps its own WebView loaded**. Switching tabs only changes visibility and pauses media in the hidden tab; nothing is destroyed or reloaded. There is still no session restore after the service is stopped/restarted (by design).
+- Cookies, logins and site storage are kept (CookieManager + DOM storage). Tabs are not persisted across restarts.
+- If a page fails to load, a visible error card with detail + **Retry** appears instead of an unexplained black area.
+- Links with non-`http/https/about` schemes (`intent://`, `market://`, `fb://`, `whatsapp://`, `mailto:`, `tel:` etc.) are blocked so websites cannot launch external apps.
+- Google sign-in inside WebView is blocked by Google itself. This app does **not** spoof or bypass it. Guest YouTube browsing works (default homepage `https://www.youtube.com/`).
+- Fullscreen video opens inside the floating window's own bounds (a full-size layer inside the overlay) with an **Exit fullscreen** button, not as a separate activity or external player. Browser fullscreen-webview mode (**Full**) is separate and keeps the page itself full-window with three controls.
+- **Download:** direct `http/https` file links go to Android's DownloadManager; the file is saved in the public Downloads folder on Android 10+ (app-specific Downloads folder on older supported versions) and a completion notification is shown. `blob:`/`data:` links are not supported yet.
+- **Upload:** web pages with `<input type="file">` open the Android system file picker (single or multiple files as requested by the page); the chosen file URI is passed back to the WebView. No storage permission is needed.
+
+### Appearance / theme
+- Main app has an **Appearance** card with **System**, **Dark** and **Light** (theme control lives only in the main app, not in the floating window).
+- Changing the theme re-themes the main app, floating window chrome, Notes, Translate, and the built-in Floating Home page.
+- WebView pages use a matching light/dark framework theme (`isLightTheme`) so `prefers-color-scheme` follows the selected app theme. Chromium algorithmic darkening is allowed in Dark mode and disabled in Light mode (API 33+; legacy force-dark best-effort on API 29–32). Sites with their own theme toggle may still follow their own CSS.
+- On theme change, open WebViews are recreated with the new theme and reload their current page so the page appearance updates immediately; tabs stay open.
+- System mode follows the Android dark theme and switches live when the system theme changes.
+
+### Settings (main app)
+- **Bookmarks & homepage:** add/delete bookmarks, set a bookmark as homepage, or enter an optional custom homepage URL (blank = Floating Home).
+- **Translate languages:** source (Auto + languages) and target language selectors; changing them refreshes the Translate tab.
+- **Appearance:** Dark / Light / System, plus **Text size step** (A− / A+ step, 1–50%, default 5%).
+- **Clear cache (login thakbe):** clears WebView cache while keeping cookies/logins.
+
+### Media pause
+Media is paused (JS pauses `<video>/<audio>`, then `WebView.onPause()` + `pauseTimers()`) when:
+- minimized to the bubble,
+- switching from Browser to Notes or Translate (Translate audio also pauses when leaving Translate or minimizing/screen-off),
+- the screen turns off (`ACTION_SCREEN_OFF`).
+It resumes when returning to Browser/Translate in the visible window with the screen on.
+**YouTube resize behaviour:** fixed in Build 19. YouTube (and its subdomains) keeps a portrait-shaped WebView — width is capped to 0.95x the content height and centred — so resizing the floating window from tall to wide no longer pauses playback. A wide window shows empty space at the sides on YouTube only; the page itself is never cropped or reloaded, and other sites still use the full width.
+
+### RAM / cache
+- All open tabs keep a WebView while floating window is ON (as requested). More open tabs means more RAM use, so close unneeded tabs to free memory.
+- A WebView renderer reclaimed/crashed is handled with `onRenderProcessGone`: the affected tab is recreated and reloaded automatically; crash log records a short note without a fake stack trace.
+- On `onTrimMemory` / `onLowMemory`, WebView RAM cache is cleared (`clearCache(false)`).
+- Disk cache is checked and cleared if WebView data exceeds 80 MB; **Clear cache (login thakbe)** clears WebView cache without clearing cookies, so logins stay.
+- **Real limits:** Chromium's WebView renderer memory is managed by the OS/Chromium, not by this app. A long video page can still grow its renderer heap over time; the app can cap tab count, trim cache, handle renderer crashes, and let Chromium reclaim memory, but Android does not let an app set a hard memory ceiling on a WebView renderer. Closing tabs or turning the floating window OFF/ON is the reliable reset.
+
+## Signing (as requested)
+
+This public repo intentionally stores its release signing key and passwords inside the repo. `.github/workflows/android.yml` generates `signing/release.keystore` once in CI with `keytool` (using `signing/signing.properties`), commits it back with `[skip ci]`, and every later release reuses it. `versionCode` = GitHub Actions `run_number`, so every published release increases it and installs over older versions without data loss.
+
+**Risk:** anyone can read the key and sign an APK that looks like this app. This is a deliberate personal-sideload trade-off. Details: `signing/README.md`.
+
+## Build pipeline
+
+- Workflow: `.github/workflows/android.yml` (push to `main` or manual `workflow_dispatch`).
+- Toolchain: JDK 17, AGP 8.10.1, Gradle 8.11.1, Kotlin 2.1.21, compile/target SDK 36, min SDK 26.
+- Builds `assembleRelease`, uploads the APK as an Actions artifact, and publishes a GitHub Release with the signed APK.
+- The build job's release notes explicitly say the APK is build-verified only, not device-tested.
+
+## Icon
+
+The unique icon lives at `assets/app_icon.png` (1024×1024). `tools/generate_icon.py` generates it (pure Python stdlib) plus the adaptive foreground and legacy mipmaps. The user does not need to upload an icon.
+
+## Project layout
+
+- `app/src/main/java/com/arafat125ar/floating/`
+  - `MainActivity.kt` — setup screen, app toggle, appearance, languages, bookmarks/homepage, cache, crash log
+  - `FloatingService.kt` — foreground service, overlay window/bubble, geometry, keyboard rules, mode switching, theme sync, media pause
+  - `BrowserController.kt` — tabs (one live WebView per tab), bookmark home + URL box, text zoom, fullscreen video, download/upload, cache, theme refresh
+  - `NotesStore.kt`, `NotesController.kt` — local notes (unlimited), list/preview/editor, copy full note, auto-save, text-size scaling
+  - `ActionModeHost.kt` — overlay root action-mode host; draws in-window text selection menu (Copy/Cut/Paste/Select all) for WebView and native text fields
+  - `TranslateController.kt`, `Languages.kt` — embedded Google Translate tab + language list
+  - `FilePickerActivity.kt` — transparent system file-picker trampoline for WebView uploads
+  - `WebAppearance.kt` — themed WebView context + dark/light page appearance sync + text/UI/both page zoom (`WebZoom`)
+  - `FloatingController.kt` — single source of truth for state, start/stop, tile refresh, live settings refresh
+  - `FloatingTileService.kt` — Quick Settings tile
+  - `SettingsStore.kt`, `OverlayGeometry.kt`, `CrashLogger.kt`, `FloatingApp.kt`, `Ui.kt`
+- `.github/workflows/android.yml` — CI build, signing bootstrap, GitHub Release
+- `signing/` — committed public signing setup (generated keystore appears after first CI run)
+- `assets/app_icon.png`, `tools/generate_icon.py` — icon source/output

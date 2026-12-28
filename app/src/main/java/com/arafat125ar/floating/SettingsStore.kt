@@ -1,0 +1,294 @@
+package com.arafat125ar.floating
+
+import android.content.Context
+import android.content.res.Configuration
+import android.util.Base64
+import java.net.URI
+
+data class Bookmark(val title: String, val url: String)
+
+/** What the Aa size control edits. Only UI mode touches the floating window / Notes. */
+enum class ResizeMode(val key: String, val label: String, val shortLabel: String) {
+    WEB_BOTH("web_both", "Web text + elements", "T+W"),
+    WEB_TEXT("web_text", "Web text only", "T"),
+    WEB_ELEMENTS("web_elements", "Web elements only", "W"),
+    UI("ui", "UI text only", "UI");
+
+    val editsWebText: Boolean get() = this == WEB_BOTH || this == WEB_TEXT
+    val editsWebElements: Boolean get() = this == WEB_BOTH || this == WEB_ELEMENTS
+    val editsUi: Boolean get() = this == UI
+
+    fun next(): ResizeMode = when (this) {
+        WEB_BOTH -> WEB_TEXT
+        WEB_TEXT -> WEB_ELEMENTS
+        WEB_ELEMENTS -> UI
+        UI -> WEB_BOTH
+    }
+
+    companion object {
+        fun fromKey(key: String?): ResizeMode = when (key) {
+            // Old Build 14/15 keys.
+            "both" -> WEB_BOTH
+            "text" -> WEB_TEXT
+            "ui" -> UI
+            else -> entries.firstOrNull { it.key == key } ?: WEB_BOTH
+        }
+    }
+}
+
+object SettingsStore {
+    private const val PREFS = "floating_settings"
+    private const val KEY_HOME = "homepage"
+    private const val KEY_BOOKMARKS = "bookmarks"
+    private const val KEY_SOURCE_LANG = "lang_source"
+    private const val KEY_TARGET_LANG = "lang_target"
+    private const val KEY_THEME = "theme"
+    private const val KEY_NOTIFY_ASKED = "notify_asked"
+    private const val KEY_TEXT_ZOOM_BASE = "text_zoom_base"
+    private const val KEY_UI_ZOOM_BASE = "ui_zoom_base"
+    private const val KEY_WEB_ELEMENT_ZOOM_BASE = "web_element_zoom_base"
+    private const val KEY_TEXT_ZOOM_STEP = "text_zoom_step"
+    private const val KEY_AUTO_TEXT_ZOOM = "auto_text_zoom"
+    private const val KEY_RESIZE_MODE = "resize_mode"
+    private const val KEY_HOME_MIGRATED = "home_migrated_v2"
+    private const val KEY_ZOOM_SAFE_MIGRATED = "zoom_safe_v3"
+    private const val OLD_DEFAULT_HOME = "https://www.youtube.com/"
+
+    // Empty homepage means the built-in floating bookmark homepage.
+    const val DEFAULT_HOMEPAGE = ""
+    const val DEFAULT_TEXT_ZOOM_BASE = 100
+    const val DEFAULT_TEXT_ZOOM_STEP = 5
+    const val TEXT_ZOOM_MIN = 30
+    const val TEXT_ZOOM_MAX = 300
+    const val EFFECTIVE_TEXT_ZOOM_MIN = 20
+    const val EFFECTIVE_TEXT_ZOOM_MAX = 500
+    const val TEXT_ZOOM_STEP_MIN = 1
+    const val TEXT_ZOOM_STEP_MAX = 50
+    const val DEFAULT_SOURCE_LANG = "auto"
+    const val DEFAULT_TARGET_LANG = "bn"
+    const val THEME_SYSTEM = "system"
+    const val THEME_DARK = "dark"
+    const val THEME_LIGHT = "light"
+
+    private val DEFAULT_BOOKMARKS = listOf(
+        Bookmark("YouTube", "https://www.youtube.com/"),
+        Bookmark("Facebook", "https://www.facebook.com/"),
+        Bookmark("Instagram", "https://www.instagram.com/"),
+        Bookmark("ChatGPT", "https://chatgpt.com/")
+    )
+
+    private fun prefs(context: Context) =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    fun migrateHomepage(context: Context) {
+        val p = prefs(context)
+        if (p.getBoolean(KEY_HOME_MIGRATED, false)) return
+        val edit = p.edit().putBoolean(KEY_HOME_MIGRATED, true)
+        if (p.getString(KEY_HOME, null) == OLD_DEFAULT_HOME) edit.remove(KEY_HOME)
+        edit.apply()
+    }
+
+    /** One-time repair for the Build 15 huge-text bug; later changes are preserved again. */
+    fun migrateZoomDefaults(context: Context) {
+        val p = prefs(context)
+        if (p.getBoolean(KEY_ZOOM_SAFE_MIGRATED, false)) return
+        p.edit()
+            .putBoolean(KEY_ZOOM_SAFE_MIGRATED, true)
+            .putInt(KEY_TEXT_ZOOM_BASE, DEFAULT_TEXT_ZOOM_BASE)
+            .putInt(KEY_UI_ZOOM_BASE, DEFAULT_TEXT_ZOOM_BASE)
+            .putBoolean(KEY_AUTO_TEXT_ZOOM, true)
+            .putString(KEY_RESIZE_MODE, ResizeMode.WEB_BOTH.key)
+            .apply()
+    }
+
+    fun homepage(context: Context): String {
+        return prefs(context).getString(KEY_HOME, null)
+            ?.takeIf { it.isNotBlank() }
+            ?: DEFAULT_HOMEPAGE
+    }
+
+    fun setHomepage(context: Context, url: String) {
+        prefs(context).edit().putString(KEY_HOME, url).apply()
+    }
+
+    fun textZoomBase(context: Context): Int =
+        prefs(context).getInt(KEY_TEXT_ZOOM_BASE, DEFAULT_TEXT_ZOOM_BASE)
+            .coerceIn(TEXT_ZOOM_MIN, TEXT_ZOOM_MAX)
+
+    fun setTextZoomBase(context: Context, zoom: Int): Int {
+        val clamped = zoom.coerceIn(TEXT_ZOOM_MIN, TEXT_ZOOM_MAX)
+        prefs(context).edit().putInt(KEY_TEXT_ZOOM_BASE, clamped).apply()
+        return clamped
+    }
+
+    /** Seeds the independent values once, then never overwrites them again. */
+    fun ensureZoomValuesInitialized(context: Context) {
+        val p = prefs(context)
+        val edit = p.edit()
+        if (!p.contains(KEY_UI_ZOOM_BASE)) {
+            edit.putInt(KEY_UI_ZOOM_BASE, textZoomBase(context))
+        }
+        if (!p.contains(KEY_WEB_ELEMENT_ZOOM_BASE)) {
+            // Build <=16 used the UI value as the whole-page CSS zoom; keep that look.
+            edit.putInt(KEY_WEB_ELEMENT_ZOOM_BASE, uiZoomBase(context))
+        }
+        edit.apply()
+    }
+
+    /** Floating-window / Notes text scale. Never changed by web-only modes. */
+    fun uiZoomBase(context: Context): Int =
+        prefs(context).getInt(KEY_UI_ZOOM_BASE, DEFAULT_TEXT_ZOOM_BASE)
+            .coerceIn(TEXT_ZOOM_MIN, TEXT_ZOOM_MAX)
+
+    fun setUiZoomBase(context: Context, zoom: Int): Int {
+        val clamped = zoom.coerceIn(TEXT_ZOOM_MIN, TEXT_ZOOM_MAX)
+        prefs(context).edit().putInt(KEY_UI_ZOOM_BASE, clamped).apply()
+        return clamped
+    }
+
+    /** Web page elements: buttons, images, layout. */
+    fun webElementZoomBase(context: Context): Int =
+        prefs(context).getInt(KEY_WEB_ELEMENT_ZOOM_BASE, DEFAULT_TEXT_ZOOM_BASE)
+            .coerceIn(TEXT_ZOOM_MIN, TEXT_ZOOM_MAX)
+
+    fun setWebElementZoomBase(context: Context, zoom: Int): Int {
+        val clamped = zoom.coerceIn(TEXT_ZOOM_MIN, TEXT_ZOOM_MAX)
+        prefs(context).edit().putInt(KEY_WEB_ELEMENT_ZOOM_BASE, clamped).apply()
+        return clamped
+    }
+
+    fun textZoomStep(context: Context): Int =
+        prefs(context).getInt(KEY_TEXT_ZOOM_STEP, DEFAULT_TEXT_ZOOM_STEP)
+            .coerceIn(TEXT_ZOOM_STEP_MIN, TEXT_ZOOM_STEP_MAX)
+
+    fun setTextZoomStep(context: Context, step: Int): Int {
+        val clamped = step.coerceIn(TEXT_ZOOM_STEP_MIN, TEXT_ZOOM_STEP_MAX)
+        prefs(context).edit().putInt(KEY_TEXT_ZOOM_STEP, clamped).apply()
+        return clamped
+    }
+
+    fun autoTextZoom(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_AUTO_TEXT_ZOOM, true)
+
+    fun setAutoTextZoom(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_AUTO_TEXT_ZOOM, enabled).apply()
+    }
+
+    fun resizeMode(context: Context): ResizeMode =
+        ResizeMode.fromKey(prefs(context).getString(KEY_RESIZE_MODE, ResizeMode.WEB_BOTH.key))
+
+    fun setResizeMode(context: Context, mode: ResizeMode) {
+        prefs(context).edit().putString(KEY_RESIZE_MODE, mode.key).apply()
+    }
+
+    fun bookmarks(context: Context): List<Bookmark> {
+        val raw = prefs(context).getString(KEY_BOOKMARKS, null) ?: return DEFAULT_BOOKMARKS
+        val result = ArrayList<Bookmark>()
+        raw.lineSequence().forEach { line ->
+            if (line.isBlank()) return@forEach
+            val parts = line.split("|", limit = 2)
+            if (parts.size == 2) {
+                try {
+                    val title = String(Base64.decode(parts[0], Base64.NO_WRAP), Charsets.UTF_8)
+                    val url = String(Base64.decode(parts[1], Base64.NO_WRAP), Charsets.UTF_8)
+                    if (url.isNotBlank()) result.add(Bookmark(title, url))
+                } catch (_: IllegalArgumentException) {
+                    // Ignore a corrupted bookmark line.
+                }
+            }
+        }
+        return result
+    }
+
+    fun setBookmarks(context: Context, bookmarks: List<Bookmark>) {
+        val encoded = bookmarks.joinToString("\n") { bm ->
+            val t = Base64.encodeToString(bm.title.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+            val u = Base64.encodeToString(bm.url.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+            "$t|$u"
+        }
+        prefs(context).edit().putString(KEY_BOOKMARKS, encoded).apply()
+    }
+
+    fun addBookmark(context: Context, bookmark: Bookmark) {
+        val list = bookmarks(context).toMutableList()
+        list.removeAll { it.url.equals(bookmark.url, ignoreCase = true) }
+        list.add(0, bookmark)
+        setBookmarks(context, list)
+    }
+
+    fun removeBookmark(context: Context, bookmark: Bookmark) {
+        val list = bookmarks(context).toMutableList()
+        list.removeAll { it.url == bookmark.url && it.title == bookmark.title }
+        setBookmarks(context, list)
+    }
+
+    fun sourceLang(context: Context): String =
+        Languages.normalizeSource(prefs(context).getString(KEY_SOURCE_LANG, DEFAULT_SOURCE_LANG))
+
+    fun targetLang(context: Context): String =
+        Languages.normalizeTarget(prefs(context).getString(KEY_TARGET_LANG, DEFAULT_TARGET_LANG))
+
+    fun setLanguages(context: Context, source: String, target: String) {
+        prefs(context).edit()
+            .putString(KEY_SOURCE_LANG, Languages.normalizeSource(source))
+            .putString(KEY_TARGET_LANG, Languages.normalizeTarget(target))
+            .apply()
+    }
+
+    fun swapLanguages(context: Context) {
+        val source = sourceLang(context)
+        val target = targetLang(context)
+        if (source == Languages.AUTO) {
+            setLanguages(context, target, Languages.fallbackTargetDifferentFrom(target))
+        } else {
+            setLanguages(context, target, source)
+        }
+    }
+
+    fun theme(context: Context): String {
+        val value = prefs(context).getString(KEY_THEME, THEME_SYSTEM) ?: THEME_SYSTEM
+        return if (value == THEME_DARK || value == THEME_LIGHT || value == THEME_SYSTEM) value else THEME_SYSTEM
+    }
+
+    fun effectiveDark(context: Context): Boolean {
+        return when (theme(context)) {
+            THEME_DARK -> true
+            THEME_LIGHT -> false
+            else -> (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+                Configuration.UI_MODE_NIGHT_YES
+        }
+    }
+
+    fun setTheme(context: Context, theme: String) {
+        prefs(context).edit().putString(KEY_THEME, theme).apply()
+    }
+
+    fun wasNotificationAsked(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_NOTIFY_ASKED, false)
+
+    fun setNotificationAsked(context: Context) {
+        prefs(context).edit().putBoolean(KEY_NOTIFY_ASKED, true).apply()
+    }
+
+    fun normalizeUrl(input: String): String? {
+        val trimmed = input.trim()
+        if (trimmed.isEmpty() || trimmed.contains(' ') || trimmed.contains('\n')) return null
+        val candidate = if (trimmed.contains("://")) trimmed else "https://$trimmed"
+        return try {
+            val uri = URI(candidate)
+            val scheme = uri.scheme?.lowercase()
+            if ((scheme == "http" || scheme == "https") && !uri.host.isNullOrBlank()) candidate else null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun displayHost(url: String): String {
+        return try {
+            val uri = URI(url)
+            uri.host?.removePrefix("www.") ?: url
+        } catch (_: Exception) {
+            url
+        }
+    }
+}

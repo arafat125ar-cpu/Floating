@@ -1,0 +1,127 @@
+package com.arafat125ar.floating
+
+import android.content.Context
+import android.net.Uri
+import android.os.Build
+import android.view.ContextThemeWrapper
+import android.webkit.WebSettings
+import android.webkit.WebView
+import java.util.Locale
+import kotlin.math.roundToInt
+
+/** Best-effort sync of WebView page appearance with the app's selected Dark/Light/System theme. */
+object WebAppearance {
+    /**
+     * WebView reads prefers-color-scheme and Force/algorithmic darkening from its Context theme's
+     * isLightTheme flag, not from our in-app Palette. Always create WebViews with the matching
+     * light/dark framework theme wrapper.
+     */
+    fun themedContext(context: Context, dark: Boolean): Context {
+        val theme = if (dark) R.style.AppThemeDark else R.style.AppThemeLight
+        return ContextThemeWrapper(context, theme)
+    }
+
+    fun apply(wv: WebView, dark: Boolean) {
+        try {
+            if (Build.VERSION.SDK_INT >= 33) {
+                wv.settings.setAlgorithmicDarkeningAllowed(dark)
+            } else if (Build.VERSION.SDK_INT >= 29) {
+                @Suppress("DEPRECATION")
+                wv.settings.forceDark = if (dark) WebSettings.FORCE_DARK_ON else WebSettings.FORCE_DARK_OFF
+            }
+            wv.setBackgroundColor(Palette.BG)
+        } catch (t: Throwable) {
+            CrashLogger.log(wv.context, "WebAppearance.apply", t)
+        }
+    }
+}
+
+/**
+ * Web page zoom. Text and element (buttons/images/layout) scale are stored separately so the
+ * Aa panel can change text only, elements only, or both. Floating-window chrome is not touched.
+ *
+ * CSS zoom always scales elements/layout. Native WebSettings.textZoom is adjusted inversely so the
+ * net text size follows the stored text zoom exactly. Video hosts use native text zoom only, because
+ * CSS zoom can disturb their players.
+ */
+object WebZoom {
+    fun apply(
+        wv: WebView,
+        textZoomPercent: Int,
+        elementZoomPercent: Int,
+        url: String? = wv.url
+    ) {
+        val textZoom = textZoomPercent.coerceIn(
+            SettingsStore.EFFECTIVE_TEXT_ZOOM_MIN,
+            SettingsStore.EFFECTIVE_TEXT_ZOOM_MAX
+        )
+        val elementZoom = elementZoomPercent.coerceIn(
+            SettingsStore.EFFECTIVE_TEXT_ZOOM_MIN,
+            SettingsStore.EFFECTIVE_TEXT_ZOOM_MAX
+        )
+        // Video hosts: CSS zoom can disturb the player, so use native text zoom only.
+        val useCssZoom = !isVideoHost(url)
+        // CSS zoom scales elements/layout; inverse native text zoom keeps net text at textZoom.
+        val targetTextZoom = if (!useCssZoom) {
+            textZoom
+        } else {
+            (100.0 * textZoom / elementZoom).roundToInt().coerceIn(1, 1000)
+        }
+        val scale = if (useCssZoom) elementZoom / 100.0 else 1.0
+        val scaleText = String.format(Locale.US, "%.4f", scale)
+        val enableText = if (useCssZoom) "true" else "false"
+        val js = "(function(){try{" +
+            "var d=document.documentElement;if(!d)return;" +
+            "var A=window.__floatingZoomApi;" +
+            "if(!A){" +
+            "A={};" +
+            "A.apply=function(scale){" +
+            "if(window.__floatingPageScale===scale)return;" +
+            "window.__floatingPageScale=scale;" +
+            "var old=document.getElementById('__floating_page_zoom');" +
+            "if(scale>=0.9999){d.style.removeProperty('zoom');if(old&&old.parentNode)old.parentNode.removeChild(old);return;}" +
+            "d.style.setProperty('zoom',String(scale),'important');" +
+            "var s=old;" +
+            "if(!s){s=document.createElement('style');s.id='__floating_page_zoom';(document.head||d).appendChild(s);}" +
+            "s.textContent='html{zoom:'+scale+' !important;}';" +
+            "};" +
+            "A.isPlaying=function(){try{var vs=document.querySelectorAll('video,audio');for(var i=0;i<vs.length;i++){var v=vs[i];if(!v.paused&&!v.ended&&v.readyState>2)return true;}}catch(e){}return false;};" +
+            "A.flush=function(){if(window.__floatingPendingScale!=null){var p=window.__floatingPendingScale;window.__floatingPendingScale=null;A.apply(p);}};" +
+            "A.set=function(scale){" +
+            "if(scale>=0.9999){window.__floatingPendingScale=null;A.apply(scale);return;}" +
+            "if(A.isPlaying()&&window.__floatingPageScale&&Math.abs(window.__floatingPageScale-scale)>0.0001){" +
+            "window.__floatingPendingScale=scale;" +
+            "var vs=document.querySelectorAll('video,audio');" +
+            "for(var i=0;i<vs.length;i++){vs[i].addEventListener('pause',A.flush);vs[i].addEventListener('ended',A.flush);}" +
+            "return;" +
+            "}" +
+            "A.apply(scale);" +
+            "};" +
+            "window.__floatingZoomApi=A;" +
+            "}" +
+            "if($enableText){A.set($scaleText);}else{window.__floatingPendingScale=null;A.apply(1);}" +
+            "}catch(e){}})()"
+        try {
+            if (wv.settings.textZoom != targetTextZoom) {
+                wv.settings.textZoom = targetTextZoom
+            }
+            wv.evaluateJavascript(js, null)
+        } catch (t: Throwable) {
+            CrashLogger.log(wv.context, "WebZoom.apply", t)
+        }
+    }
+
+    fun isVideoHost(url: String?): Boolean {
+        if (url.isNullOrBlank()) return false
+        val host = try {
+            Uri.parse(url).host?.lowercase(Locale.US) ?: return false
+        } catch (_: Throwable) {
+            return false
+        }
+        return host == "youtu.be" ||
+            host.endsWith(".youtu.be") ||
+            host == "youtube.com" ||
+            host.endsWith(".youtube.com") ||
+            host.endsWith("youtube-nocookie.com")
+    }
+}

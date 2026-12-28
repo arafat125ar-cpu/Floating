@@ -1,0 +1,149 @@
+name: Build signed Floating APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: floating-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Ensure release signing key exists (bootstrap once in CI)
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ ! -f signing/release.keystore ]; then
+            echo "No keystore yet — generating one in CI and committing it (as requested)."
+            mkdir -p signing
+            prop() { grep -E "^$1=" signing/signing.properties | head -1 | cut -d= -f2-; }
+            STORE_FILE="$(prop storeFile)"
+            STORE_PASS="$(prop storePassword)"
+            KEY_ALIAS="$(prop keyAlias)"
+            KEY_PASS="$(prop keyPassword)"
+            keytool -genkeypair \
+              -keystore "$STORE_FILE" \
+              -storetype PKCS12 \
+              -alias "$KEY_ALIAS" \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -storepass "$STORE_PASS" \
+              -keypass "$KEY_PASS" \
+              -dname "CN=Floating, OU=Personal, O=Floating, L=Dhaka, C=BD"
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add "$STORE_FILE" signing/signing.properties
+            git commit -m "chore: bootstrap release signing key in CI [skip ci]"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          else
+            echo "Reusing committed signing/release.keystore"
+          fi
+          ls -l signing
+
+      - name: Install Android 16 platform and build-tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          export ANDROID_HOME="$SDK_ROOT"
+          export ANDROID_SDK_ROOT="$SDK_ROOT"
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          SDKMGR="$(command -v sdkmanager || true)"
+          if [ -z "$SDKMGR" ]; then
+            SDKMGR="$(find "$SDK_ROOT/cmdline-tools" -maxdepth 3 -type f -name sdkmanager 2>/dev/null | sort | tail -1)"
+          fi
+          echo "sdkmanager=$SDKMGR"
+          test -n "$SDKMGR"
+          yes | "$SDKMGR" --licenses >/dev/null 2>&1 || true
+          "$SDKMGR" --install "platforms;android-36" "build-tools;36.0.0"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+
+      - name: Build signed release APK
+        shell: bash
+        env:
+          VERSION_CODE: ${{ github.run_number }}
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          ./gradlew --no-daemon --stacktrace assembleRelease \
+            -PversionCode="$VERSION_CODE" \
+            -PbuildNumber="$BUILD_NUMBER"
+          ls -lh app/build/outputs/apk/release/
+
+      - name: Prepare APK for release
+        id: prep
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="$(tr -d '[:space:]' < VERSION)"
+          APK_NAME="Floating-${VERSION}-build-${GITHUB_RUN_NUMBER}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$APK_NAME"
+          {
+            echo "version=$VERSION"
+            echo "apk_name=$APK_NAME"
+            echo "tag=v${VERSION}-build-${GITHUB_RUN_NUMBER}"
+          } >> "$GITHUB_OUTPUT"
+          ls -lh "$APK_NAME"
+          # Verify the APK is actually signed and inspect its badging if tools are available.
+          BT="$(ls -d "$ANDROID_HOME"/build-tools/36.0.0 2>/dev/null || true)"
+          if [ -n "$BT" ]; then
+            "$BT/apksigner" verify --verbose --print-certs "$APK_NAME"
+            "$BT/aapt2" dump badging "$APK_NAME" | head -20 || true
+          fi
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Floating-${{ steps.prep.outputs.version }}-build-${{ github.run_number }}
+          path: ${{ steps.prep.outputs.apk_name }}
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APK_NAME: ${{ steps.prep.outputs.apk_name }}
+          VERSION: ${{ steps.prep.outputs.version }}
+          TAG: ${{ steps.prep.outputs.tag }}
+        run: |
+          set -euo pipefail
+          cat > release-notes.md <<EOF
+          Floating $VERSION — build $GITHUB_RUN_NUMBER
+
+          Signed release APK built by GitHub Actions.
+
+          - versionCode: $GITHUB_RUN_NUMBER
+          - Commit: $GITHUB_SHA
+          - Workflow run: https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID
+
+          Verification: the CI build and APK signature check passed. The APK was NOT installed or tested on a device by CI — please test it on the phone.
+          EOF
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release delete "$TAG" --yes --cleanup-tag
+          fi
+          gh release create "$TAG" "$APK_NAME" \
+            --title "Floating $VERSION (build $GITHUB_RUN_NUMBER)" \
+            --notes-file release-notes.md \
+            --latest
