@@ -363,6 +363,7 @@ class FloatingService : Service() {
             browser?.updateTextZoomForWidth(params.width)
             refreshTextZoomUi()
             browser?.start()
+            browser?.postContentWidthRefresh()
             root.post { root.requestApplyInsets() }
             updatePlaybackState()
         } catch (t: Throwable) {
@@ -398,6 +399,7 @@ class FloatingService : Service() {
             windowManager.addView(root, params)
             browser?.updateTextZoomForWidth(params.width)
             refreshTextZoomUi()
+            browser?.postContentWidthRefresh()
             root.post { root.requestApplyInsets() }
         } catch (t: Throwable) {
             CrashLogger.log(this, "FloatingService.restoreFromBubble", t)
@@ -654,6 +656,10 @@ class FloatingService : Service() {
             } catch (_: Throwable) {
                 // Ignore.
             }
+            // Window size is known now, but the WebView content area only has its new size after
+            // this layout pass, so cap the YouTube width both immediately and after layout.
+            browser?.refreshContentWidth()
+            browser?.postContentWidthRefresh()
         }
     }
 
@@ -761,6 +767,7 @@ class FloatingService : Service() {
         }
         browser?.updateTextZoomForWidth(params.width)
         refreshTextZoomUi()
+        browser?.postContentWidthRefresh()
         root.requestApplyInsets()
     }
 
@@ -786,6 +793,7 @@ class FloatingService : Service() {
         refreshTextPanelVisibility()
         updateTabStripVisibility()
         toolbarRow?.requestLayout()
+        browser?.postContentWidthRefresh()
     }
 
     private fun sx(baseDp: Int): Int = OverlayScale.px(this, baseDp)
@@ -1732,6 +1740,8 @@ class FloatingService : Service() {
         if (enabled) hideIme()
         browserFullscreenMode = enabled
         refreshModeAreas()
+        // Toolbar/tab strip hide changes the content height, so the YouTube width cap must follow.
+        browser?.postContentWidthRefresh()
     }
 
     private fun styleMinimizeButton(button: TextView) {

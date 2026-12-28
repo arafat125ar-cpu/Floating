@@ -7,9 +7,10 @@ A lightweight personal floating browser for Android, built in native Kotlin with
 - **Build 13 additions:** whole-page zoom (text + buttons + images + layout) in Browser and Translate, overlay chrome / Notes / Translate controls scaling with Aa, Browser fullscreen-webview button with three overlay controls (close, minimize, exit fullscreen), colored close (red) / minimize (yellow), icon-only Browser/Notes/Translate mode buttons, and guidance for Android's system overlay notification.
 - **Build 14 fixes:** working Auto ON/OFF with clear recalculation and wider clickable mode-icon tabs up to the Aa button.
 - **Build 15 fixes:** resize-target mode button (**T+U / Text / UI**) moved into the `Aa` panel with A− / A+ / Auto / Reset, text and UI zoom stored separately so switching mode never changes either value.
-- **Build 16 fixes:** repaired the Build 15 huge default text/UI bug (wrong T+U page-zoom multiplier) and added a one-time safe zoom reset; live window resize is restored (no lag). YouTube window-resize playback is still an open issue.
+- **Build 16 fixes:** repaired the Build 15 huge default text/UI bug (wrong T+U page-zoom multiplier) and added a one-time safe zoom reset; live window resize is restored (no lag).
 - **Build 17:** four independent Aa modes — **T+W** (web text + elements), **T** (web text), **W** (web elements), **UI** (floating-window + Notes UI).
 - **Build 18:** UI mode now resizes text, padding, margins and button boxes together from one synchronised factor, so the floating window and Notes scale as one controllable unit. Web modes still never resize the floating UI.
+- **Build 19 (YouTube resize fix):** YouTube pauses a playing video when its viewport turns landscape, so on `youtube.com` and its subdomains the WebView is capped to at most 0.95x its height in width and centred; the rest of the window width stays empty. No reload, no JS, no crop. All other sites still fill the full width.
 
 ## Download / install
 
@@ -87,7 +88,7 @@ Media is paused (JS pauses `<video>/<audio>`, then `WebView.onPause()` + `pauseT
 - switching from Browser to Notes or Translate (Translate audio also pauses when leaving Translate or minimizing/screen-off),
 - the screen turns off (`ACTION_SCREEN_OFF`).
 It resumes when returning to Browser/Translate in the visible window with the screen on.
-**YouTube/video playback:** still an open issue. YouTube can pause itself when the floating WebView is resized; other sites are unaffected. Reloading the YouTube page is the current workaround.
+**YouTube resize behaviour:** fixed in Build 19. YouTube (and its subdomains) keeps a portrait-shaped WebView — width is capped to 0.95x the content height and centred — so resizing the floating window from tall to wide no longer pauses playback. A wide window shows empty space at the sides on YouTube only; the page itself is never cropped or reloaded, and other sites still use the full width.
 
 ### RAM / cache
 - All open tabs keep a WebView while floating window is ON (as requested). More open tabs means more RAM use, so close unneeded tabs to free memory.

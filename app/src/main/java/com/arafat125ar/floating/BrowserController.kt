@@ -277,6 +277,18 @@ class BrowserController(
         applyTextZoomToAll(force = false)
     }
 
+    /** Re-applies the YouTube portrait width cap after the overlay window was resized. */
+    fun refreshContentWidth() {
+        for ((id, wv) in webViews) {
+            applyContentWidth(wv, tabUrl(id, wv))
+        }
+    }
+
+    /** Lays out the cap once the content area has its real size (first measure after a resize). */
+    fun postContentWidthRefresh() {
+        webContainer.post { refreshContentWidth() }
+    }
+
     fun effectiveTextZoom(): Int {
         val width = if (windowWidthPx > 0) windowWidthPx else service.currentWindowWidthPx()
         return computeZoom(SettingsStore.textZoomBase(service), width)
@@ -500,7 +512,59 @@ class BrowserController(
         val newTab = activeTab ?: return
         val newWv = ensureWebView(newTab)
         newWv.visibility = View.VISIBLE
+        applyContentWidth(newWv, tabUrl(newId, newWv))
         if (!paused) resumeTab(newWv)
+    }
+
+    /** True for youtube.com and its subdomains (m.youtube.com, music.youtube.com, ...). */
+    private fun isYoutubeHost(url: String?): Boolean {
+        if (url.isNullOrBlank()) return false
+        val host = try {
+            Uri.parse(url).host?.lowercase(Locale.US) ?: return false
+        } catch (_: Throwable) {
+            return false
+        }
+        return host == "youtube.com" || host.endsWith(".youtube.com")
+    }
+
+    /**
+     * YouTube pauses a playing video when its viewport turns landscape (it treats that as a phone
+     * rotation). Keep the WebView at most 0.95x as wide as it is tall on YouTube so it always stays
+     * portrait; every other site fills the window width exactly as before.
+     * Layout only — no reload, no JS, no scaling/cropping.
+     */
+    private fun applyContentWidth(wv: WebView, url: String?) {
+        // The video fullscreen layer is a separate full-size view; leave the page alone while it
+        // is open and re-cap after it closes.
+        if (customView != null) return
+        val parent = wv.parent as? View
+        val areaWidth = parent?.width ?: 0
+        val areaHeight = parent?.height ?: 0
+        if (areaWidth <= 0 || areaHeight <= 0) return
+        // Non-YouTube pages stay exactly MATCH_PARENT as before; YouTube gets the portrait cap.
+        val target = if (isYoutubeHost(url)) {
+            minOf(areaWidth, (areaHeight * 0.95f).toInt().coerceAtLeast(1))
+        } else {
+            FrameLayout.LayoutParams.MATCH_PARENT
+        }
+        val lp = wv.layoutParams as? FrameLayout.LayoutParams ?: return
+        if (lp.width == target) return
+        lp.width = target
+        lp.height = FrameLayout.LayoutParams.MATCH_PARENT
+        lp.leftMargin = 0
+        lp.rightMargin = 0
+        lp.gravity = if (isYoutubeHost(url)) {
+            android.view.Gravity.TOP or android.view.Gravity.CENTER_HORIZONTAL
+        } else {
+            android.view.Gravity.TOP or android.view.Gravity.START
+        }
+        wv.layoutParams = lp
+        wv.requestLayout()
+    }
+
+    private fun tabUrl(tabId: Long, wv: WebView? = null): String? {
+        val live = wv?.url?.takeIf { it.isNotBlank() }
+        return live ?: tabs.firstOrNull { it.id == tabId }?.url
     }
 
     private fun ensureWebView(tab: Tab): WebView {
@@ -515,6 +579,7 @@ class BrowserController(
             )
         )
         wv.visibility = if (tab.id == activeId) View.VISIBLE else View.GONE
+        applyContentWidth(wv, tab.url.takeIf { it.isNotBlank() } ?: wv.url)
         try {
             WebZoom.apply(
                 wv,
@@ -533,6 +598,7 @@ class BrowserController(
         tabErrors.remove(tab.id)
         tabLoading[tab.id] = true
         notifyStatus(tab.id)
+        applyContentWidth(wv, tab.url.takeIf { it.isNotBlank() } ?: wv.url)
         if (tab.home) {
             loadHome(wv)
         } else {
@@ -781,9 +847,19 @@ class BrowserController(
                 if (webViews[tabId] !== view) return
                 val current = tabs.firstOrNull { it.id == tabId } ?: return
                 updateTabUrlFromWeb(current, url)
+                applyContentWidth(view, url)
                 tabErrors.remove(tabId)
                 tabLoading[tabId] = true
                 if (tabId == activeId) notifyStatus(tabId)
+            }
+
+            override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+                super.doUpdateVisitedHistory(view, url, isReload)
+                if (view != null && webViews[tabId] === view) {
+                    val current = tabs.firstOrNull { it.id == tabId }
+                    if (current != null) updateTabUrlFromWeb(current, url)
+                    applyContentWidth(view, url ?: view.url)
+                }
             }
 
             override fun onPageCommitVisible(view: WebView?, url: String?) {
@@ -801,6 +877,8 @@ class BrowserController(
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 if (webViews[tabId] !== view) return
+                // Content area is fully measured now; apply the cap with the real size.
+                if (view != null) applyContentWidth(view, url ?: view.url)
                 if (view != null) {
                     WebZoom.apply(
                         view,
@@ -811,6 +889,7 @@ class BrowserController(
                 }
                 val current = tabs.firstOrNull { it.id == tabId } ?: return
                 updateTabUrlFromWeb(current, url)
+                applyContentWidth(view, url ?: view.url)
                 val pageTitle = view?.title
                 current.title = if (current.home) {
                     "Home"
@@ -1040,6 +1119,8 @@ class BrowserController(
         }
         fullscreenContainer.visibility = View.GONE
         fullscreenExit.visibility = View.GONE
+        // Coming back from video fullscreen changes the visible area; re-check the YouTube cap.
+        webContainer.post { refreshContentWidth() }
     }
 
     private fun applyUserAgent(wv: WebView, tab: Tab) {
