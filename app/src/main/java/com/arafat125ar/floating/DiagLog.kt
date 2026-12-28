@@ -11,26 +11,69 @@ import java.util.Locale
 
 /**
  * Temporary diagnostic log for the YouTube resize/pause investigation.
- * Keeps only the last [MAX_LINES] entries in memory so the user can copy them without USB debugging.
+ *
+ * Two separate buffers so noisy resize lines can never push out the interesting events:
+ * - events: player/visibility/fullscreen/focus/audio/logger messages (max 300 lines)
+ * - system: resize/layout/window bookkeeping (max 200 lines)
  */
 object DiagLog {
-    private const val MAX_LINES = 200
-    private val lines = ArrayDeque<String>()
+    private const val MAX_EVENT_LINES = 300
+    private const val MAX_SYSTEM_LINES = 200
+    private val events = ArrayDeque<String>()
+    private val system = ArrayDeque<String>()
     private val timeFormat = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
 
+    private fun stamp(): String = timeFormat.format(Date())
+
+    private fun clean(message: String): String =
+        message.replace("\r", "").replace("\n", " | ").take(1800)
+
     @Synchronized
-    fun add(tag: String, message: String) {
-        val time = timeFormat.format(Date())
-        val clean = message
-            .replace("\r", "")
-            .replace("\n", " | ")
-            .take(1500)
-        lines.addLast("$time [$tag] $clean")
-        while (lines.size > MAX_LINES) lines.removeFirst()
+    fun event(tag: String, message: String) {
+        var text = clean(message)
+        // Each pause must carry the last resize size/time so it can be correlated later.
+        if (tag.contains("video-pause") || tag.contains("pause-call")) {
+            text += " " + DiagResize.describeLast()
+        }
+        push(events, MAX_EVENT_LINES, "${stamp()} [$tag] $text")
     }
 
     @Synchronized
-    fun size(): Int = lines.size
+    fun system(tag: String, message: String) {
+        push(system, MAX_SYSTEM_LINES, "${stamp()} [$tag] ${clean(message)}")
+    }
+
+    /** Route by tag so call sites stay short. */
+    fun add(tag: String, message: String) {
+        if (SYSTEM_TAGS.any { tag == it || tag.startsWith(it) }) system(tag, message) else event(tag, message)
+    }
+
+    @Synchronized
+    fun addEventRaw(line: String?) {
+        if (line.isNullOrBlank()) return
+        push(events, MAX_EVENT_LINES, clean(line))
+    }
+
+    @Synchronized
+    fun addSystemRaw(line: String?) {
+        if (line.isNullOrBlank()) return
+        push(system, MAX_SYSTEM_LINES, clean(line))
+    }
+
+    private fun push(target: ArrayDeque<String>, limit: Int, line: String) {
+        target.addLast(line)
+        while (target.size > limit) target.removeFirst()
+    }
+
+    private val SYSTEM_TAGS = listOf(
+        "webview-size",
+        "window-resize",
+        "native-cap",
+        "resize-state"
+    )
+
+    @Synchronized
+    fun size(): Int = events.size + system.size
 
     @Synchronized
     fun dump(context: Context): String {
@@ -46,9 +89,11 @@ object DiagLog {
         builder.appendLine("device=${Build.MANUFACTURER} ${Build.MODEL}")
         builder.appendLine("webviewPkg=${webViewPackage(context)}")
         builder.appendLine("webviewVersion=${webViewVersion(context)}")
-        builder.appendLine("note=app never calls requestAudioFocus; audio-cfg lines show media playback state changes")
-        builder.appendLine("--- last ${lines.size} of max $MAX_LINES ---")
-        for (line in lines) builder.appendLine(line)
+        builder.appendLine("note=app never calls requestAudioFocus; audio-playback lines show media state changes")
+        builder.appendLine("=== EVENTS (${events.size}/$MAX_EVENT_LINES) ===")
+        for (line in events) builder.appendLine(line)
+        builder.appendLine("=== SYSTEM / RESIZE (${system.size}/$MAX_SYSTEM_LINES) ===")
+        for (line in system) builder.appendLine(line)
         return builder.toString()
     }
 

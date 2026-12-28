@@ -134,12 +134,12 @@ class FloatingService : Service() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
                 Intent.ACTION_SCREEN_OFF -> {
-                    DiagLog.add("screen", "ACTION_SCREEN_OFF")
+                    DiagLog.event("screen", "ACTION_SCREEN_OFF")
                     screenOn = false
                     updatePlaybackState()
                 }
                 Intent.ACTION_SCREEN_ON -> {
-                    DiagLog.add("screen", "ACTION_SCREEN_ON")
+                    DiagLog.event("screen", "ACTION_SCREEN_ON")
                     screenOn = true
                     updatePlaybackState()
                 }
@@ -149,7 +149,7 @@ class FloatingService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        DiagLog.add("service", "onCreate webview=${DiagLog.webViewVersion(this)}")
+        DiagLog.event("service", "onCreate webview=${DiagLog.webViewVersion(this)}")
         isProcessRunning = true
         CrashLogger.install(applicationContext)
         appliedDark = SettingsStore.effectiveDark(this)
@@ -634,6 +634,7 @@ class FloatingService : Service() {
                     startW = params.width
                     startH = params.height
                     dragging = false
+                    DiagResize.onDragStart()
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -655,6 +656,7 @@ class FloatingService : Service() {
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     if (dragging) {
                         applyResizeLayout(params)
+                        DiagResize.onDragEnd()
                         saveGeometryFromParams()
                         browser?.updateTextZoomForWidth(params.width)
                         refreshTextZoomUi()
@@ -667,7 +669,6 @@ class FloatingService : Service() {
     }
 
     private fun applyResizeLayout(params: WindowManager.LayoutParams) {
-        DiagLog.add("window-resize", "params ${params.width}x${params.height} @${params.x},${params.y}")
         rootView?.let { root ->
             try {
                 windowManager.updateViewLayout(root, params)
@@ -1203,14 +1204,14 @@ class FloatingService : Service() {
                         val attrs = cfg.audioAttributes
                         "usage=${attrs.usage} content=${attrs.contentType}"
                     } ?: "none"
-                    DiagLog.add("audio-playback", "configs=[$summary] isMusicActive=${am.isMusicActive}")
+                    DiagLog.event("audio-playback", "configs=[$summary] isMusicActive=${am.isMusicActive}")
                 }
             }
             am.registerAudioPlaybackCallback(callback, mainHandler)
             audioPlaybackCallback = callback
-            DiagLog.add("audio-playback", "callback registered isMusicActive=${am.isMusicActive}")
+            DiagLog.event("audio-playback", "callback registered isMusicActive=${am.isMusicActive}")
         } catch (t: Throwable) {
-            DiagLog.add("audio-playback", "register failed: ${t.message}")
+            DiagLog.event("audio-playback", "register failed: ${t.message}")
             CrashLogger.log(this, "FloatingService.registerAudioDiagnostics", t)
         }
     }
@@ -1829,7 +1830,7 @@ class FloatingService : Service() {
 
     private fun updatePlaybackState() {
         val browserShouldPlay = !minimized && screenOn && mode == Mode.BROWSER
-        DiagLog.add("playback-state", "shouldPlay=$browserShouldPlay minimized=$minimized screenOn=$screenOn mode=$mode")
+        DiagLog.event("playback-state", "shouldPlay=$browserShouldPlay minimized=$minimized screenOn=$screenOn mode=$mode")
         browser?.let { if (browserShouldPlay) it.resumePlayback() else it.pausePlayback() }
         translate?.setActive(!minimized && screenOn && mode == Mode.TRANSLATE)
     }
