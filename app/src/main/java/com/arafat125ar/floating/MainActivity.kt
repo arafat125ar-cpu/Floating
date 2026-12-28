@@ -18,7 +18,9 @@ import android.os.Bundle
 import android.provider.Settings
 import android.text.InputType
 import android.text.TextUtils
+import android.view.DragEvent
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
@@ -48,6 +50,7 @@ class MainActivity : Activity() {
     private lateinit var notifyButton: TextView
     private lateinit var homeInput: EditText
     private lateinit var bookmarkList: LinearLayout
+    private lateinit var siteTuningList: LinearLayout
     private lateinit var bookmarkTitle: EditText
     private lateinit var bookmarkUrl: EditText
     private lateinit var crashInfo: TextView
@@ -72,6 +75,7 @@ class MainActivity : Activity() {
         Palette.applyTheme(appliedDark)
         super.onCreate(savedInstanceState)
         CrashLogger.install(applicationContext)
+        SettingsStore.migrateDefaultBookmarks(this)
 
         val root = FrameLayout(this).apply { setBackgroundColor(Palette.BG) }
         val scroll = ScrollView(this).apply {
@@ -364,118 +368,22 @@ class MainActivity : Activity() {
             ).apply { setLineSpacing(0f, 1.15f) }
         )
 
-        // Per-site tuning card.
+        // Per-site tuning card (synchronised with the bookmark list).
         val siteCard = card()
         content.addView(siteCard)
         cardTitle(siteCard, "Per-site tuning")
         siteCard.addView(
             makeText(
-                "Facebook, Instagram ar ChatGPT te choto window e page-ke boro CSS viewport dekhano hoy, " +
-                    "tarpor scale kore window e fit kora hoy. Floor = je height theke scale shuru, Hold = " +
-                    "scale chere deyar height. Default 420 / 450.",
+                "Browser & bookmarks section er bookmark kora site gulo ekhane automatically ashe. " +
+                    "Choto window e page-ke boro CSS viewport dekhano hoy, tarpor scale kore window e fit kora hoy. " +
+                    "Floor = je height theke scale shuru, Hold = scale chere deyar height. Default 420 / 450. " +
+                    "YouTube fullscreen-safe fixed 420 / 450 rakha hoyeche.",
                 12f,
                 Palette.MUTED
             ).apply { setLineSpacing(0f, 1.15f) }
         )
-        for (key in SettingsStore.SITE_VIEWPORT_KEYS) {
-            val config = SettingsStore.siteViewport(this, key)
-                ?: SettingsStore.defaultSiteViewport(key)
-                ?: continue
-            val label = SettingsStore.siteDisplayName(key)
-            addSpaced(siteCard, makeText(label, 14f, Palette.TEXT, bold = true), 16)
-            val stateRow = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-            }
-            val stateText = makeText(
-                if (config.enabled) "ON" else "OFF",
-                13f,
-                if (config.enabled) Palette.OK else Palette.MUTED,
-                bold = true
-            )
-            stateRow.addView(
-                stateText,
-                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            )
-            val toggle = secondaryButton(if (config.enabled) "Turn OFF" else "Turn ON").apply {
-                setOnClickListener {
-                    SettingsStore.setSiteViewport(
-                        this@MainActivity,
-                        key,
-                        config.copy(enabled = !config.enabled)
-                    )
-                    FloatingController.refreshRunning(this@MainActivity)
-                    recreate()
-                }
-            }
-            stateRow.addView(toggle)
-            addSpaced(siteCard, stateRow, 6)
-
-            if (config.enabled) {
-                val fieldsRow = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                }
-                val floorInput = makeNumberInput(config.minCssHeightPx)
-                val holdInput = makeNumberInput(config.holdCssHeightPx)
-                fieldsRow.addView(
-                    makeText("Floor", 12f, Palette.MUTED, bold = true),
-                    LinearLayout.LayoutParams(dp(42), LinearLayout.LayoutParams.WRAP_CONTENT)
-                )
-                fieldsRow.addView(
-                    floorInput,
-                    LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                )
-                fieldsRow.addView(
-                    makeText("Hold", 12f, Palette.MUTED, bold = true),
-                    LinearLayout.LayoutParams(dp(40), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                        leftMargin = dp(8)
-                    }
-                )
-                fieldsRow.addView(
-                    holdInput,
-                    LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                )
-                val save = secondaryButton("Save").apply {
-                    setOnClickListener {
-                        val floor = floorInput.text.toString().toIntOrNull() ?: config.minCssHeightPx
-                        val hold = holdInput.text.toString().toIntOrNull() ?: config.holdCssHeightPx
-                        val saved = config.copy(
-                            minCssHeightPx = floor,
-                            holdCssHeightPx = hold
-                        ).normalized()
-                        SettingsStore.setSiteViewport(this@MainActivity, key, saved)
-                        FloatingController.refreshRunning(this@MainActivity)
-                        toast("$label: floor ${saved.minCssHeightPx}, hold ${saved.holdCssHeightPx}")
-                        recreate()
-                    }
-                }
-                fieldsRow.addView(
-                    save,
-                    LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.WRAP_CONTENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT
-                    ).apply { leftMargin = dp(8) }
-                )
-                addSpaced(siteCard, fieldsRow, 8)
-            }
-
-            val reset = makeText("Reset $label", 11f, Palette.MUTED, bold = true).apply {
-                gravity = Gravity.CENTER
-                background = roundedBg(Palette.SURFACE_2, 8f, Palette.STROKE, 1f)
-                setPadding(dp(10), dp(7), dp(10), dp(7))
-                isClickable = true
-                isFocusable = true
-                setOnClickListener {
-                    SettingsStore.clearSiteViewport(this@MainActivity, key)
-                    SettingsStore.clearSiteZoomOverride(this@MainActivity, key)
-                    FloatingController.refreshRunning(this@MainActivity)
-                    toast("$label reset — default 420 / 450")
-                    recreate()
-                }
-            }
-            addSpaced(siteCard, reset, 8)
-        }
+        siteTuningList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        addSpaced(siteCard, siteTuningList, 2)
         val clearAll = makeText("Clear all site data", 11f, Palette.MUTED, bold = true).apply {
             gravity = Gravity.CENTER
             background = roundedBg(Palette.SURFACE_2, 8f, Palette.STROKE, 1f)
@@ -487,7 +395,7 @@ class MainActivity : Activity() {
                 SettingsStore.clearAllSiteZoomOverrides(this@MainActivity)
                 FloatingController.refreshRunning(this@MainActivity)
                 toast("Sob site reset — default 420 / 450")
-                recreate()
+                renderSiteTuning()
             }
         }
         addSpaced(siteCard, clearAll, 16)
@@ -572,6 +480,15 @@ class MainActivity : Activity() {
             browserCard,
             makeText("Bookmarks", 14f, Palette.TEXT, bold = true),
             18
+        )
+        addSpaced(
+            browserCard,
+            makeText(
+                "Order change korte row er handle (⋮⋮) dhore upor/nise koro — upore je thakbe Floating Home e age dekhabe.",
+                11f,
+                Palette.MUTED
+            ).apply { setLineSpacing(0f, 1.15f) },
+            2
         )
         bookmarkList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         addSpaced(browserCard, bookmarkList, 2)
@@ -970,57 +887,263 @@ class MainActivity : Activity() {
                 makeText("Kono bookmark nei — niche theke add korun.", 12f, Palette.MUTED),
                 6
             )
+        } else {
+            for ((index, bm) in bookmarks.withIndex()) {
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = roundedBg(Palette.SURFACE_2, 10f, Palette.STROKE, 1f)
+                    setPadding(dp(6), dp(8), dp(6), dp(8))
+                }
+                row.setOnLongClickListener {
+                    startBookmarkDrag(row, index)
+                    true
+                }
+                row.setOnDragListener { view, event ->
+                    when (event.action) {
+                        DragEvent.ACTION_DRAG_STARTED -> true
+                        DragEvent.ACTION_DRAG_ENTERED -> {
+                            view.alpha = 0.6f
+                            true
+                        }
+                        DragEvent.ACTION_DRAG_EXITED, DragEvent.ACTION_DRAG_ENDED -> {
+                            view.alpha = 1f
+                            true
+                        }
+                        DragEvent.ACTION_DROP -> {
+                            view.alpha = 1f
+                            val from = event.clipData?.getItemAt(0)?.text?.toString()?.toIntOrNull()
+                                ?: (event.localState as? Int)
+                            if (from != null) {
+                                val dropAfter = event.y > view.height / 2f
+                                bookmarkList.post {
+                                    moveBookmark(from, index, dropAfter)
+                                }
+                            }
+                            true
+                        }
+                        else -> true
+                    }
+                }
+                val dragHandle = makeText("⋮⋮", 20f, Palette.MUTED, bold = true).apply {
+                    gravity = Gravity.CENTER
+                    setPadding(dp(9), dp(8), dp(10), dp(8))
+                    contentDescription = "Drag to reorder bookmark"
+                    setOnTouchListener { handle, event ->
+                        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                            startBookmarkDrag(handle, index)
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                }
+                row.addView(
+                    dragHandle,
+                    LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    )
+                )
+                val textCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                textCol.addView(
+                    makeText(bm.title.ifBlank { SettingsStore.displayHost(bm.url) }, 13f, Palette.TEXT, bold = true)
+                )
+                textCol.addView(makeText(SettingsStore.displayHost(bm.url), 11f, Palette.MUTED))
+                row.addView(
+                    textCol,
+                    LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        setMargins(0, 0, dp(6), 0)
+                    }
+                )
+                val homeButton = smallButton("Home").apply {
+                    setOnClickListener {
+                        SettingsStore.setHomepage(this@MainActivity, bm.url)
+                        homeInput.setText(bm.url)
+                        FloatingController.refreshRunning(this@MainActivity)
+                        toast("Homepage set: ${bm.title}")
+                    }
+                }
+                val deleteButton = smallButton("Delete").apply {
+                    setOnClickListener {
+                        SettingsStore.removeBookmark(this@MainActivity, bm)
+                        renderBookmarks()
+                        FloatingController.refreshRunning(this@MainActivity)
+                        toast("Bookmark delete hoyeche")
+                    }
+                }
+                row.addView(
+                    homeButton,
+                    LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    )
+                )
+                row.addView(
+                    deleteButton,
+                    LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { setMargins(dp(4), 0, 0, 0) }
+                )
+                addSpaced(bookmarkList, row, 6)
+            }
+        }
+        renderSiteTuning()
+    }
+
+    private fun startBookmarkDrag(handle: View, fromIndex: Int) {
+        try {
+            val shadow = View.DragShadowBuilder(handle)
+            val clip = ClipData.newPlainText("bookmark-index", fromIndex.toString())
+            handle.startDragAndDrop(clip, shadow, fromIndex, 0)
+        } catch (t: Throwable) {
+            CrashLogger.log(this, "MainActivity.startBookmarkDrag", t)
+        }
+    }
+
+    private fun moveBookmark(fromIndex: Int, targetIndex: Int, dropAfter: Boolean) {
+        val list = SettingsStore.bookmarks(this).toMutableList()
+        if (fromIndex !in list.indices || targetIndex !in list.indices || fromIndex == targetIndex) return
+        val moved = list.removeAt(fromIndex)
+        val insertAt = (when {
+            fromIndex < targetIndex -> if (dropAfter) targetIndex else targetIndex - 1
+            else -> if (dropAfter) targetIndex + 1 else targetIndex
+        }).coerceIn(0, list.size)
+        list.add(insertAt, moved)
+        SettingsStore.setBookmarks(this, list)
+        renderBookmarks()
+        FloatingController.refreshRunning(this)
+        toast("Bookmark order save hoyeche")
+    }
+
+    private fun renderSiteTuning() {
+        if (!::siteTuningList.isInitialized) return
+        siteTuningList.removeAllViews()
+        val keys = SettingsStore.bookmarkedSiteKeys(this)
+        if (keys.isEmpty()) {
+            addSpaced(
+                siteTuningList,
+                makeText(
+                    "Kono bookmark nei — Browser & bookmarks section e bookmark add korle site ta ekhane ashbe.",
+                    12f,
+                    Palette.MUTED
+                ),
+                10
+            )
             return
         }
-        for (bm in bookmarks) {
-            val row = LinearLayout(this).apply {
+        for (key in keys) {
+            val label = SettingsStore.siteDisplayName(key)
+            if (key == "youtube.com") {
+                addSpaced(siteTuningList, makeText(label, 14f, Palette.TEXT, bold = true), 16)
+                addSpaced(
+                    siteTuningList,
+                    makeText(
+                        "YouTube fixed 420 / 450 — fullscreen safe, alada tuning nei.",
+                        12f,
+                        Palette.MUTED
+                    ),
+                    4
+                )
+                continue
+            }
+            val config = SettingsStore.siteViewport(this, key)
+                ?: SettingsStore.defaultSiteViewport(key)
+                ?: continue
+            addSpaced(siteTuningList, makeText(label, 14f, Palette.TEXT, bold = true), 16)
+            val stateRow = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                background = roundedBg(Palette.SURFACE_2, 10f, Palette.STROKE, 1f)
-                setPadding(dp(10), dp(8), dp(6), dp(8))
             }
-            val textCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-            textCol.addView(
-                makeText(bm.title.ifBlank { SettingsStore.displayHost(bm.url) }, 13f, Palette.TEXT, bold = true)
+            val stateText = makeText(
+                if (config.enabled) "ON" else "OFF",
+                13f,
+                if (config.enabled) Palette.OK else Palette.MUTED,
+                bold = true
             )
-            textCol.addView(makeText(SettingsStore.displayHost(bm.url), 11f, Palette.MUTED))
-            row.addView(
-                textCol,
-                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    setMargins(0, 0, dp(6), 0)
-                }
+            stateRow.addView(
+                stateText,
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             )
-            val homeButton = smallButton("Home").apply {
+            val toggle = secondaryButton(if (config.enabled) "Turn OFF" else "Turn ON").apply {
                 setOnClickListener {
-                    SettingsStore.setHomepage(this@MainActivity, bm.url)
-                    homeInput.setText(bm.url)
+                    SettingsStore.setSiteViewport(
+                        this@MainActivity,
+                        key,
+                        config.copy(enabled = !config.enabled)
+                    )
                     FloatingController.refreshRunning(this@MainActivity)
-                    toast("Homepage set: ${bm.title}")
+                    renderSiteTuning()
                 }
             }
-            val deleteButton = smallButton("Delete").apply {
-                setOnClickListener {
-                    SettingsStore.removeBookmark(this@MainActivity, bm)
-                    renderBookmarks()
-                    FloatingController.refreshRunning(this@MainActivity)
-                    toast("Bookmark delete hoyeche")
+            stateRow.addView(toggle)
+            addSpaced(siteTuningList, stateRow, 6)
+
+            if (config.enabled) {
+                val fieldsRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
                 }
-            }
-            row.addView(
-                homeButton,
-                LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
+                val floorInput = makeNumberInput(config.minCssHeightPx)
+                val holdInput = makeNumberInput(config.holdCssHeightPx)
+                fieldsRow.addView(
+                    makeText("Floor", 12f, Palette.MUTED, bold = true),
+                    LinearLayout.LayoutParams(dp(42), LinearLayout.LayoutParams.WRAP_CONTENT)
                 )
-            )
-            row.addView(
-                deleteButton,
-                LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { setMargins(dp(4), 0, 0, 0) }
-            )
-            addSpaced(bookmarkList, row, 6)
+                fieldsRow.addView(
+                    floorInput,
+                    LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                )
+                fieldsRow.addView(
+                    makeText("Hold", 12f, Palette.MUTED, bold = true),
+                    LinearLayout.LayoutParams(dp(40), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                        leftMargin = dp(8)
+                    }
+                )
+                fieldsRow.addView(
+                    holdInput,
+                    LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                )
+                val save = secondaryButton("Save").apply {
+                    setOnClickListener {
+                        val floor = floorInput.text.toString().toIntOrNull() ?: config.minCssHeightPx
+                        val hold = holdInput.text.toString().toIntOrNull() ?: config.holdCssHeightPx
+                        val saved = config.copy(
+                            minCssHeightPx = floor,
+                            holdCssHeightPx = hold
+                        ).normalized()
+                        SettingsStore.setSiteViewport(this@MainActivity, key, saved)
+                        FloatingController.refreshRunning(this@MainActivity)
+                        toast("$label: floor ${saved.minCssHeightPx}, hold ${saved.holdCssHeightPx}")
+                        renderSiteTuning()
+                    }
+                }
+                fieldsRow.addView(
+                    save,
+                    LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { leftMargin = dp(8) }
+                )
+                addSpaced(siteTuningList, fieldsRow, 8)
+            }
+
+            val reset = makeText("Reset $label", 11f, Palette.MUTED, bold = true).apply {
+                gravity = Gravity.CENTER
+                background = roundedBg(Palette.SURFACE_2, 8f, Palette.STROKE, 1f)
+                setPadding(dp(10), dp(7), dp(10), dp(7))
+                isClickable = true
+                isFocusable = true
+                setOnClickListener {
+                    SettingsStore.clearSiteViewport(this@MainActivity, key)
+                    SettingsStore.clearSiteZoomOverride(this@MainActivity, key)
+                    FloatingController.refreshRunning(this@MainActivity)
+                    toast("$label reset — default 420 / 450")
+                    renderSiteTuning()
+                }
+            }
+            addSpaced(siteTuningList, reset, 8)
         }
     }
 

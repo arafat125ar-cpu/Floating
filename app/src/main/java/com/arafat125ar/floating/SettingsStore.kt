@@ -55,6 +55,7 @@ object SettingsStore {
     private const val KEY_SITE_ZOOM = "site_zoom_json"
     private const val KEY_HOME_MIGRATED = "home_migrated_v2"
     private const val KEY_ZOOM_SAFE_MIGRATED = "zoom_safe_v3"
+    private const val KEY_GOOGLE_BOOKMARK_MIGRATED = "google_bookmark_v1"
     private const val OLD_DEFAULT_HOME = "https://www.youtube.com/"
 
     // Empty homepage means the built-in floating bookmark homepage.
@@ -77,7 +78,8 @@ object SettingsStore {
         Bookmark("YouTube", "https://www.youtube.com/"),
         Bookmark("Facebook", "https://www.facebook.com/"),
         Bookmark("Instagram", "https://www.instagram.com/"),
-        Bookmark("ChatGPT", "https://chatgpt.com/")
+        Bookmark("ChatGPT", "https://chatgpt.com/"),
+        Bookmark("Google", "https://www.google.com/")
     )
 
     private fun prefs(context: Context) =
@@ -104,6 +106,22 @@ object SettingsStore {
             .apply()
     }
 
+    /** One-time default bookmark addition for users who already saved a bookmark list. */
+    fun migrateDefaultBookmarks(context: Context) {
+        val p = prefs(context)
+        if (p.getBoolean(KEY_GOOGLE_BOOKMARK_MIGRATED, false)) return
+        val edit = p.edit().putBoolean(KEY_GOOGLE_BOOKMARK_MIGRATED, true)
+        val raw = p.getString(KEY_BOOKMARKS, null)
+        if (!raw.isNullOrBlank()) {
+            val list = bookmarks(context).toMutableList()
+            if (list.isNotEmpty() && list.none { siteKeyForUrl(it.url) == "google.com" }) {
+                list.add(Bookmark("Google", "https://www.google.com/"))
+                edit.putString(KEY_BOOKMARKS, encodeBookmarks(list))
+            }
+        }
+        edit.apply()
+    }
+
     /** Per-site CSS viewport floor: the page sees a larger viewport, the WebView is scaled down. */
     data class SiteViewportConfig(
         val enabled: Boolean,
@@ -124,12 +142,11 @@ object SettingsStore {
     /** Per-site text/element zoom bases. UI zoom stays global-only. */
     data class SiteZoomOverride(val textZoom: Int, val elementZoom: Int)
 
-    val SITE_VIEWPORT_KEYS = listOf("facebook.com", "instagram.com", "chatgpt.com")
-
     private val DEFAULT_SITE_VIEWPORTS = mapOf(
         "facebook.com" to SiteViewportConfig(true, 420, 450),
         "instagram.com" to SiteViewportConfig(true, 420, 450),
-        "chatgpt.com" to SiteViewportConfig(true, 420, 450)
+        "chatgpt.com" to SiteViewportConfig(true, 420, 450),
+        "google.com" to SiteViewportConfig(true, 420, 450)
     )
 
     fun siteDisplayName(siteKey: String): String = when (siteKey) {
@@ -137,6 +154,7 @@ object SettingsStore {
         "instagram.com" -> "Instagram"
         "chatgpt.com" -> "ChatGPT"
         "youtube.com" -> "YouTube"
+        "google.com" -> "Google"
         else -> siteKey
     }
 
@@ -166,8 +184,33 @@ object SettingsStore {
         }
     }
 
+    /** Default tuning for any bookmarked site: enabled, 420 / 450. */
     fun defaultSiteViewport(siteKey: String): SiteViewportConfig? =
-        DEFAULT_SITE_VIEWPORTS[siteKey]
+        if (siteKey.isBlank()) null
+        else DEFAULT_SITE_VIEWPORTS[siteKey] ?: SiteViewportConfig(true, 420, 450)
+
+    /** Unique canonical site keys in current bookmark order, for the Per-site tuning UI. */
+    fun bookmarkedSiteKeys(context: Context): List<String> {
+        val keys = LinkedHashSet<String>()
+        for (bookmark in bookmarks(context)) {
+            val key = siteKeyForUrl(bookmark.url) ?: continue
+            if (key.isNotBlank()) keys.add(key)
+        }
+        return keys.toList()
+    }
+
+    /**
+     * Viewport config used by the browser for a host. Only bookmarked sites (or sites with an
+     * explicitly saved config) are tuned; YouTube stays on its fixed fullscreen-safe behavior.
+     */
+    fun browserSiteViewport(context: Context, siteKey: String): SiteViewportConfig? {
+        if (siteKey.isBlank() || siteKey == "youtube.com") return null
+        val stored = readSiteViewports(context)[siteKey]
+        if (stored != null) return if (stored.enabled) stored else null
+        if (!bookmarkedSiteKeys(context).contains(siteKey)) return null
+        val config = defaultSiteViewport(siteKey) ?: return null
+        return if (config.enabled) config else null
+    }
 
     private fun readSiteViewports(context: Context): LinkedHashMap<String, SiteViewportConfig> {
         val result = LinkedHashMap<String, SiteViewportConfig>()
@@ -193,7 +236,7 @@ object SettingsStore {
     }
 
     fun siteViewport(context: Context, siteKey: String): SiteViewportConfig? =
-        readSiteViewports(context)[siteKey] ?: DEFAULT_SITE_VIEWPORTS[siteKey]
+        readSiteViewports(context)[siteKey] ?: defaultSiteViewport(siteKey)
 
     fun setSiteViewport(context: Context, siteKey: String, config: SiteViewportConfig) {
         val map = readSiteViewports(context)
@@ -374,13 +417,16 @@ object SettingsStore {
         return result
     }
 
-    fun setBookmarks(context: Context, bookmarks: List<Bookmark>) {
-        val encoded = bookmarks.joinToString("\n") { bm ->
+    private fun encodeBookmarks(bookmarks: List<Bookmark>): String {
+        return bookmarks.joinToString("\n") { bm ->
             val t = Base64.encodeToString(bm.title.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
             val u = Base64.encodeToString(bm.url.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
             "$t|$u"
         }
-        prefs(context).edit().putString(KEY_BOOKMARKS, encoded).apply()
+    }
+
+    fun setBookmarks(context: Context, bookmarks: List<Bookmark>) {
+        prefs(context).edit().putString(KEY_BOOKMARKS, encodeBookmarks(bookmarks)).apply()
     }
 
     fun addBookmark(context: Context, bookmark: Bookmark) {

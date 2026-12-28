@@ -579,14 +579,12 @@ class BrowserController(
 
     /**
      * The site's configured CSS viewport floor, if any. YouTube keeps its own hard-coded 420/450
-     * behavior so its existing resize/pause handling is untouched; other supported sites use the
-     * persisted per-site values (Facebook, Instagram, ChatGPT default to 420/450, enabled).
+     * behavior so its existing resize/pause handling is untouched; other bookmarked sites use
+     * their persisted per-site values (default 420/450, enabled).
      */
     private fun siteViewportConfig(url: String?): SettingsStore.SiteViewportConfig? {
         val key = SettingsStore.siteKeyForUrl(url) ?: return null
-        if (key == "youtube.com") return null
-        val config = SettingsStore.siteViewport(service, key) ?: return null
-        return if (config.enabled) config else null
+        return SettingsStore.browserSiteViewport(service, key)
     }
 
     /**
@@ -771,7 +769,7 @@ class BrowserController(
                 <input id="urlInput" type="text" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="example.com">
                 <button type="submit">Go</button>
               </form>
-              <div class="foot">Bookmark add/remove ba custom homepage set korte main app khulun.</div>
+              <div class="foot">Bookmark add/remove/order ba custom homepage set korte main app khulun.</div>
               <script>
                 (function () {
                   var form = document.getElementById('visitForm');

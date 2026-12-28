@@ -7,6 +7,7 @@ class FloatingApp : Application() {
         super.onCreate()
         CrashLogger.install(this)
         SettingsStore.migrateHomepage(this)
+        SettingsStore.migrateDefaultBookmarks(this)
         FloatingController.reconcile(this)
     }
 }
