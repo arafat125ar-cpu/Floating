@@ -6,6 +6,8 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.BroadcastReceiver
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
@@ -17,6 +19,8 @@ import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.hardware.display.DisplayManager
+import android.media.AudioAttributes
+import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -121,6 +125,7 @@ class FloatingService : Service() {
     private var appliedDark: Boolean = true
     private var lastChromeScaleFactor: Float = -1f
 
+    private var audioPlaybackCallback: AudioManager.AudioPlaybackCallback? = null
     private var displayManager: DisplayManager? = null
     private var displayListener: DisplayManager.DisplayListener? = null
     private var screenReceiverRegistered = false
@@ -129,10 +134,12 @@ class FloatingService : Service() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
                 Intent.ACTION_SCREEN_OFF -> {
+                    DiagLog.add("screen", "ACTION_SCREEN_OFF")
                     screenOn = false
                     updatePlaybackState()
                 }
                 Intent.ACTION_SCREEN_ON -> {
+                    DiagLog.add("screen", "ACTION_SCREEN_ON")
                     screenOn = true
                     updatePlaybackState()
                 }
@@ -142,6 +149,7 @@ class FloatingService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        DiagLog.add("service", "onCreate webview=${DiagLog.webViewVersion(this)}")
         isProcessRunning = true
         CrashLogger.install(applicationContext)
         appliedDark = SettingsStore.effectiveDark(this)
@@ -156,6 +164,7 @@ class FloatingService : Service() {
         startForegroundCompat()
         setupDisplayListener()
         registerScreenReceiver()
+        registerAudioDiagnostics()
 
         if (!Settings.canDrawOverlays(this)) {
             CrashLogger.log(
@@ -254,6 +263,14 @@ class FloatingService : Service() {
             }
             screenReceiverRegistered = false
         }
+        try {
+            val am = getSystemService(AudioManager::class.java)
+            val cb = audioPlaybackCallback
+            if (am != null && cb != null) am.unregisterAudioPlaybackCallback(cb)
+        } catch (_: Throwable) {
+            // Ignore.
+        }
+        audioPlaybackCallback = null
         try {
             val dm = displayManager
             val dl = displayListener
@@ -650,6 +667,7 @@ class FloatingService : Service() {
     }
 
     private fun applyResizeLayout(params: WindowManager.LayoutParams) {
+        DiagLog.add("window-resize", "params ${params.width}x${params.height} @${params.x},${params.y}")
         rootView?.let { root ->
             try {
                 windowManager.updateViewLayout(root, params)
@@ -1176,6 +1194,38 @@ class FloatingService : Service() {
         }
     }
 
+    private fun registerAudioDiagnostics() {
+        try {
+            val am = getSystemService(AudioManager::class.java) ?: return
+            val callback = object : AudioManager.AudioPlaybackCallback() {
+                override fun onPlaybackConfigChanged(configs: MutableList<AudioAttributes>?) {
+                    val summary = configs?.joinToString(",") { attrs ->
+                        "usage=${attrs.usage} content=${attrs.contentType}"
+                    } ?: "none"
+                    DiagLog.add("audio-playback", "active configs=[$summary] isMusicActive=${am.isMusicActive}")
+                }
+            }
+            am.registerAudioPlaybackCallback(callback, mainHandler)
+            audioPlaybackCallback = callback
+            DiagLog.add("audio-playback", "callback registered isMusicActive=${am.isMusicActive}")
+        } catch (t: Throwable) {
+            DiagLog.add("audio-playback", "register failed: ${t.message}")
+            CrashLogger.log(this, "FloatingService.registerAudioDiagnostics", t)
+        }
+    }
+
+    fun copyDiagnosticLog() {
+        val text = DiagLog.dump(this)
+        try {
+            val clipboard = getSystemService(ClipboardManager::class.java)
+            clipboard.setPrimaryClip(ClipData.newPlainText("Floating diagnostic log", text))
+            showToast("Diagnostic log copy hoyeche (${DiagLog.size()} lines)")
+        } catch (t: Throwable) {
+            CrashLogger.log(this, "FloatingService.copyDiagnosticLog", t)
+            showToast("Log copy kora jayni")
+        }
+    }
+
     // ---------------------------------------------------------------------------------------------
     // UI
     // ---------------------------------------------------------------------------------------------
@@ -1330,12 +1380,15 @@ class FloatingService : Service() {
             "⌂" to { browser?.goHome() },
             "+" to { browser?.newTab() },
             "DT" to { browser?.toggleDesktop() },
-            "Full" to { toggleBrowserFullscreen() }
+            "Full" to { toggleBrowserFullscreen() },
+            "Log" to { copyDiagnosticLog() }
         )
         toolSpecs.forEach { (label, action) ->
             val btn = makeToolButton(label).apply {
                 setOnClickListener { action() }
                 if (label == "Full") contentDescription = "Fullscreen webview inside window"
+                if (label == "Log") contentDescription = "Copy diagnostic log"
+                if (label == "Log") text = "Log"
             }
             if (label == "DT") desktopButton = btn
             toolbarButtons.add(btn)
@@ -1775,6 +1828,7 @@ class FloatingService : Service() {
 
     private fun updatePlaybackState() {
         val browserShouldPlay = !minimized && screenOn && mode == Mode.BROWSER
+        DiagLog.add("playback-state", "shouldPlay=$browserShouldPlay minimized=$minimized screenOn=$screenOn mode=$mode")
         browser?.let { if (browserShouldPlay) it.resumePlayback() else it.pausePlayback() }
         translate?.setActive(!minimized && screenOn && mode == Mode.TRANSLATE)
     }

@@ -23,6 +23,8 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import java.io.File
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -409,9 +411,11 @@ class BrowserController(
     fun pausePlayback() {
         if (paused) return
         paused = true
+        DiagLog.add("native-pause", "pausePlayback()")
         val all = webViews.values.toList()
         for (wv in all) pauseTabMedia(wv)
         try {
+            DiagLog.add("native-pause", "pauseTimers()")
             all.firstOrNull()?.pauseTimers()
         } catch (t: Throwable) {
             CrashLogger.log(service, "BrowserController.pausePlayback", t)
@@ -426,6 +430,7 @@ class BrowserController(
     }
 
     private fun pauseTabMedia(wv: WebView) {
+        DiagLog.add("native-pause", "pauseTabMedia ${(wv as? DiagWebView)?.diagLabel ?: "webview"}")
         try {
             wv.evaluateJavascript(PAUSE_MEDIA_JS, null)
             wv.onPause()
@@ -435,6 +440,7 @@ class BrowserController(
     }
 
     private fun resumeTab(wv: WebView) {
+        DiagLog.add("native-resume", "resumeTab ${(wv as? DiagWebView)?.diagLabel ?: "webview"}")
         try {
             wv.resumeTimers()
             wv.onResume()
@@ -549,6 +555,11 @@ class BrowserController(
         }
         val lp = wv.layoutParams as? FrameLayout.LayoutParams ?: return
         if (lp.width == target) return
+        DiagLog.add(
+            "native-cap",
+            "tab label=${(wv as? DiagWebView)?.diagLabel ?: "?"} yt=${isYoutubeHost(url)} " +
+                "area=${areaWidth}x$areaHeight newWidth=${if (target == FrameLayout.LayoutParams.MATCH_PARENT) "MATCH_PARENT" else target}"
+        )
         lp.width = target
         lp.height = FrameLayout.LayoutParams.MATCH_PARENT
         lp.leftMargin = 0
@@ -795,10 +806,33 @@ class BrowserController(
         }
     }
 
+    /** Temporary diagnostic build: install the timestamped YouTube logger before page scripts run. */
+    private fun installDiagScript(wv: WebView) {
+        try {
+            if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                DiagLog.add("diag", "DOCUMENT_START_SCRIPT unsupported")
+                return
+            }
+            WebViewCompat.addDocumentStartJavaScript(
+                wv,
+                DiagScript.youtube,
+                setOf("https://youtube.com", "https://*.youtube.com")
+            )
+            DiagLog.add("diag", "document-start script installed")
+        } catch (t: Throwable) {
+            DiagLog.add("diag", "document-start install failed: ${t.message}")
+            CrashLogger.log(service, "BrowserController.installDiagScript", t)
+        }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     private fun createWebView(tab: Tab): WebView {
         val tabId = tab.id
-        val wv = WebView(WebAppearance.themedContext(service, Palette.isDark))
+        val wv = DiagWebView(WebAppearance.themedContext(service, Palette.isDark)).apply {
+            diagLabel = "tab$tabId"
+        }
+        wv.addJavascriptInterface(DiagBridge("tab$tabId"), "__floatingDiagLog")
+        DiagLog.add("webview-create", "tab$tabId url=${tab.url}")
         wv.layoutParams = FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
             FrameLayout.LayoutParams.MATCH_PARENT
@@ -846,6 +880,7 @@ class BrowserController(
                 super.onPageStarted(view, url, favicon)
                 if (webViews[tabId] !== view) return
                 val current = tabs.firstOrNull { it.id == tabId } ?: return
+                DiagLog.add("native-url", "onPageStarted tab$tabId $url")
                 updateTabUrlFromWeb(current, url)
                 if (view != null) applyContentWidth(view, url ?: view.url)
                 tabErrors.remove(tabId)
@@ -858,6 +893,7 @@ class BrowserController(
                 if (view != null && webViews[tabId] === view) {
                     val current = tabs.firstOrNull { it.id == tabId }
                     if (current != null) updateTabUrlFromWeb(current, url)
+                    DiagLog.add("native-url", "doUpdateVisitedHistory tab$tabId $url")
                     applyContentWidth(view, url ?: view.url)
                 }
             }
@@ -880,6 +916,9 @@ class BrowserController(
                 // Content area is fully measured now; apply the cap with the real size.
                 if (view != null) {
                     applyContentWidth(view, url ?: view.url)
+                    if (WebZoom.isVideoHost(view.url ?: url)) {
+                        view.evaluateJavascript(DiagScript.environment, null)
+                    }
                     WebZoom.apply(
                         view,
                         effectiveTextZoom(),
@@ -888,6 +927,7 @@ class BrowserController(
                     )
                 }
                 val current = tabs.firstOrNull { it.id == tabId } ?: return
+                DiagLog.add("native-url", "onPageFinished tab$tabId $url")
                 updateTabUrlFromWeb(current, url)
                 if (view != null) applyContentWidth(view, url ?: view.url)
                 val pageTitle = view?.title
@@ -958,6 +998,7 @@ class BrowserController(
                     callback.onCustomViewHidden()
                     return
                 }
+                DiagLog.add("native-fullscreen", "onShowCustomView tab$tabId view=${view.javaClass.name}")
                 customView = view
                 customCallback = callback
                 try {
@@ -1021,6 +1062,8 @@ class BrowserController(
         wv.setDownloadListener(DownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
             startDownload(tabId, url, userAgent, contentDisposition, mimetype)
         })
+
+        installDiagScript(wv)
 
         return wv
     }
@@ -1107,6 +1150,7 @@ class BrowserController(
     }
 
     private fun teardownFullscreen() {
+        if (customView != null) DiagLog.add("native-fullscreen", "onHideCustomView/teardown")
         val cv = customView
         customView = null
         customCallback = null

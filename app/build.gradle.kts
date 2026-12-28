@@ -62,5 +62,6 @@ android {
 }
 
 dependencies {
-    // Intentionally no third-party libraries: native Android framework + Kotlin stdlib only.
+    // Only used for document-start JavaScript in the temporary YouTube diagnostic build.
+    implementation("androidx.webkit:webkit:1.12.1")
 }
