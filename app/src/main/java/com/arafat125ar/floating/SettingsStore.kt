@@ -7,24 +7,32 @@ import java.net.URI
 
 data class Bookmark(val title: String, val url: String)
 
-/** What the Aa size control scales: page/note text, UI/buttons, or both. */
+/** What the Aa size control edits. Only UI mode touches the floating window / Notes. */
 enum class ResizeMode(val key: String, val label: String, val shortLabel: String) {
-    BOTH("both", "Text + UI", "T+U"),
-    TEXT("text", "Text only", "Text"),
-    UI("ui", "UI only", "UI");
+    WEB_BOTH("web_both", "Web text + elements", "T+W"),
+    WEB_TEXT("web_text", "Web text only", "T"),
+    WEB_ELEMENTS("web_elements", "Web elements only", "W"),
+    UI("ui", "UI text only", "UI");
 
-    val scalesText: Boolean get() = this != UI
-    val scalesUi: Boolean get() = this != TEXT
+    val editsWebText: Boolean get() = this == WEB_BOTH || this == WEB_TEXT
+    val editsWebElements: Boolean get() = this == WEB_BOTH || this == WEB_ELEMENTS
+    val editsUi: Boolean get() = this == UI
 
     fun next(): ResizeMode = when (this) {
-        BOTH -> TEXT
-        TEXT -> UI
-        UI -> BOTH
+        WEB_BOTH -> WEB_TEXT
+        WEB_TEXT -> WEB_ELEMENTS
+        WEB_ELEMENTS -> UI
+        UI -> WEB_BOTH
     }
 
     companion object {
-        fun fromKey(key: String?): ResizeMode =
-            entries.firstOrNull { it.key == key } ?: BOTH
+        fun fromKey(key: String?): ResizeMode = when (key) {
+            // Old Build 14/15 keys.
+            "both" -> WEB_BOTH
+            "text" -> WEB_TEXT
+            "ui" -> UI
+            else -> entries.firstOrNull { it.key == key } ?: WEB_BOTH
+        }
     }
 }
 
@@ -38,6 +46,7 @@ object SettingsStore {
     private const val KEY_NOTIFY_ASKED = "notify_asked"
     private const val KEY_TEXT_ZOOM_BASE = "text_zoom_base"
     private const val KEY_UI_ZOOM_BASE = "ui_zoom_base"
+    private const val KEY_WEB_ELEMENT_ZOOM_BASE = "web_element_zoom_base"
     private const val KEY_TEXT_ZOOM_STEP = "text_zoom_step"
     private const val KEY_AUTO_TEXT_ZOOM = "auto_text_zoom"
     private const val KEY_RESIZE_MODE = "resize_mode"
@@ -88,7 +97,7 @@ object SettingsStore {
             .putInt(KEY_TEXT_ZOOM_BASE, DEFAULT_TEXT_ZOOM_BASE)
             .putInt(KEY_UI_ZOOM_BASE, DEFAULT_TEXT_ZOOM_BASE)
             .putBoolean(KEY_AUTO_TEXT_ZOOM, true)
-            .putString(KEY_RESIZE_MODE, ResizeMode.BOTH.key)
+            .putString(KEY_RESIZE_MODE, ResizeMode.WEB_BOTH.key)
             .apply()
     }
 
@@ -112,14 +121,21 @@ object SettingsStore {
         return clamped
     }
 
-    /** Seeds the UI zoom once from the existing text zoom, then keeps both independent. */
-    fun ensureUiZoomInitialized(context: Context) {
+    /** Seeds the independent values once, then never overwrites them again. */
+    fun ensureZoomValuesInitialized(context: Context) {
         val p = prefs(context)
+        val edit = p.edit()
         if (!p.contains(KEY_UI_ZOOM_BASE)) {
-            p.edit().putInt(KEY_UI_ZOOM_BASE, textZoomBase(context)).apply()
+            edit.putInt(KEY_UI_ZOOM_BASE, textZoomBase(context))
         }
+        if (!p.contains(KEY_WEB_ELEMENT_ZOOM_BASE)) {
+            // Build <=16 used the UI value as the whole-page CSS zoom; keep that look.
+            edit.putInt(KEY_WEB_ELEMENT_ZOOM_BASE, uiZoomBase(context))
+        }
+        edit.apply()
     }
 
+    /** Floating-window / Notes text scale. Never changed by web-only modes. */
     fun uiZoomBase(context: Context): Int =
         prefs(context).getInt(KEY_UI_ZOOM_BASE, DEFAULT_TEXT_ZOOM_BASE)
             .coerceIn(TEXT_ZOOM_MIN, TEXT_ZOOM_MAX)
@@ -127,6 +143,17 @@ object SettingsStore {
     fun setUiZoomBase(context: Context, zoom: Int): Int {
         val clamped = zoom.coerceIn(TEXT_ZOOM_MIN, TEXT_ZOOM_MAX)
         prefs(context).edit().putInt(KEY_UI_ZOOM_BASE, clamped).apply()
+        return clamped
+    }
+
+    /** Web page elements: buttons, images, layout. */
+    fun webElementZoomBase(context: Context): Int =
+        prefs(context).getInt(KEY_WEB_ELEMENT_ZOOM_BASE, DEFAULT_TEXT_ZOOM_BASE)
+            .coerceIn(TEXT_ZOOM_MIN, TEXT_ZOOM_MAX)
+
+    fun setWebElementZoomBase(context: Context, zoom: Int): Int {
+        val clamped = zoom.coerceIn(TEXT_ZOOM_MIN, TEXT_ZOOM_MAX)
+        prefs(context).edit().putInt(KEY_WEB_ELEMENT_ZOOM_BASE, clamped).apply()
         return clamped
     }
 
@@ -148,7 +175,7 @@ object SettingsStore {
     }
 
     fun resizeMode(context: Context): ResizeMode =
-        ResizeMode.fromKey(prefs(context).getString(KEY_RESIZE_MODE, ResizeMode.BOTH.key))
+        ResizeMode.fromKey(prefs(context).getString(KEY_RESIZE_MODE, ResizeMode.WEB_BOTH.key))
 
     fun setResizeMode(context: Context, mode: ResizeMode) {
         prefs(context).edit().putString(KEY_RESIZE_MODE, mode.key).apply()

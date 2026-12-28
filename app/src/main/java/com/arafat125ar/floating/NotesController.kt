@@ -25,9 +25,7 @@ class NotesController(
     private var previewId: Long? = null
     private var suppressWatcher = false
     private var savePending = false
-    private var textZoomPercent = 100
     private var uiZoomPercent = 100
-    private var zoomMode: ResizeMode = SettingsStore.resizeMode(service)
 
     private var listScroll: ScrollView? = null
     private var listContainer: LinearLayout? = null
@@ -60,19 +58,14 @@ class NotesController(
         rebuildKeepingScreen()
     }
 
-    fun applyZoom(textZoomPercent: Int, uiZoomPercent: Int, mode: ResizeMode) {
-        val text = textZoomPercent.coerceIn(
+    /** Notes is part of the floating UI: only its text follows the UI text zoom. */
+    fun applyUiZoom(zoomPercent: Int) {
+        val clamped = zoomPercent.coerceIn(
             SettingsStore.EFFECTIVE_TEXT_ZOOM_MIN,
             SettingsStore.EFFECTIVE_TEXT_ZOOM_MAX
         )
-        val ui = uiZoomPercent.coerceIn(
-            SettingsStore.EFFECTIVE_TEXT_ZOOM_MIN,
-            SettingsStore.EFFECTIVE_TEXT_ZOOM_MAX
-        )
-        if (text == this.textZoomPercent && ui == this.uiZoomPercent && mode == zoomMode) return
-        this.textZoomPercent = text
-        this.uiZoomPercent = ui
-        zoomMode = mode
+        if (clamped == uiZoomPercent) return
+        uiZoomPercent = clamped
         rebuildKeepingScreen()
     }
 
@@ -90,21 +83,16 @@ class NotesController(
         }
     }
 
-    /** Notes body/preview/list text: always follows the stored text zoom. */
     private fun contentSp(base: Float): Float =
-        (base * textZoomPercent / 100f).coerceAtLeast(4f)
+        (base * uiZoomPercent / 100f).coerceAtLeast(4f)
 
-    /** Button/header labels: always follow the stored UI zoom. */
     private fun uiSp(base: Float): Float =
         (base * uiZoomPercent / 100f).coerceAtLeast(4f)
 
-    /** Layout spacing, buttons, cards and editor boxes: always follow the stored UI zoom. */
-    private fun scaledPx(baseDp: Int): Int {
-        val density = service.resources.displayMetrics.density
-        return (baseDp * density * uiZoomPercent / 100f + 0.5f).toInt().coerceAtLeast(1)
-    }
+    /** Only text is scaled by UI mode; paddings/buttons keep their normal size. */
+    private fun scaledPx(baseDp: Int): Int = service.dp(baseDp)
 
-    private fun dp(baseDp: Int): Int = scaledPx(baseDp)
+    private fun dp(baseDp: Int): Int = service.dp(baseDp)
 
     fun destroy() {
         flushPending()

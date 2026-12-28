@@ -80,7 +80,7 @@ class BrowserController(
     private var lastCacheCheckAt = 0L
     private var windowWidthPx = 0
     private var lastAppliedTextZoom = -1
-    private var lastAppliedUiZoom = -1
+    private var lastAppliedElementZoom = -1
     private var appliedDark = Palette.isDark
 
     val tabList: List<Tab> get() = tabs
@@ -282,6 +282,11 @@ class BrowserController(
         return computeZoom(SettingsStore.textZoomBase(service), width)
     }
 
+    fun effectiveElementZoom(): Int {
+        val width = if (windowWidthPx > 0) windowWidthPx else service.currentWindowWidthPx()
+        return computeZoom(SettingsStore.webElementZoomBase(service), width)
+    }
+
     fun effectiveUiZoom(): Int {
         val width = if (windowWidthPx > 0) windowWidthPx else service.currentWindowWidthPx()
         return computeZoom(SettingsStore.uiZoomBase(service), width)
@@ -290,20 +295,26 @@ class BrowserController(
     /** Value shown in the Aa label: the target(s) the A−/A+ buttons are currently editing. */
     fun effectiveDisplayZoom(): Int {
         return when (SettingsStore.resizeMode(service)) {
-            ResizeMode.TEXT -> effectiveTextZoom()
+            ResizeMode.WEB_TEXT -> effectiveTextZoom()
+            ResizeMode.WEB_ELEMENTS -> effectiveElementZoom()
             ResizeMode.UI -> effectiveUiZoom()
-            ResizeMode.BOTH -> effectiveTextZoom()
+            ResizeMode.WEB_BOTH -> effectiveElementZoom()
         }
     }
 
     fun adjustTextZoom(deltaPercent: Int): Int {
         val mode = SettingsStore.resizeMode(service)
-        if (mode.scalesText) {
+        if (mode.editsWebText) {
             val base = (SettingsStore.textZoomBase(service) + deltaPercent)
                 .coerceIn(BASE_ZOOM_MIN, BASE_ZOOM_MAX)
             SettingsStore.setTextZoomBase(service, base)
         }
-        if (mode.scalesUi) {
+        if (mode.editsWebElements) {
+            val base = (SettingsStore.webElementZoomBase(service) + deltaPercent)
+                .coerceIn(BASE_ZOOM_MIN, BASE_ZOOM_MAX)
+            SettingsStore.setWebElementZoomBase(service, base)
+        }
+        if (mode.editsUi) {
             val base = (SettingsStore.uiZoomBase(service) + deltaPercent)
                 .coerceIn(BASE_ZOOM_MIN, BASE_ZOOM_MAX)
             SettingsStore.setUiZoomBase(service, base)
@@ -328,6 +339,7 @@ class BrowserController(
 
     fun resetTextZoom(): Int {
         SettingsStore.setTextZoomBase(service, 100)
+        SettingsStore.setWebElementZoomBase(service, 100)
         SettingsStore.setUiZoomBase(service, 100)
         SettingsStore.setAutoTextZoom(service, true)
         applyTextZoomToAll(force = true)
@@ -507,7 +519,7 @@ class BrowserController(
             WebZoom.apply(
                 wv,
                 effectiveTextZoom(),
-                effectiveUiZoom(),
+                effectiveElementZoom(),
                 tab.url.takeIf { it.isNotBlank() } ?: wv.url
             )
         } catch (t: Throwable) {
@@ -644,16 +656,15 @@ class BrowserController(
 
     private fun applyTextZoomToAll(force: Boolean) {
         val textZoom = effectiveTextZoom()
-        val uiZoom = effectiveUiZoom()
-        if (!force && textZoom == lastAppliedTextZoom && uiZoom == lastAppliedUiZoom) return
+        val elementZoom = effectiveElementZoom()
+        if (!force && textZoom == lastAppliedTextZoom && elementZoom == lastAppliedElementZoom) return
         lastAppliedTextZoom = textZoom
-        lastAppliedUiZoom = uiZoom
-        val mode = SettingsStore.resizeMode(service)
+        lastAppliedElementZoom = elementZoom
         for ((id, wv) in webViews) {
             try {
                 val tabUrl = tabs.firstOrNull { it.id == id }?.url?.takeIf { it.isNotBlank() }
                 val url = wv.url?.takeIf { it.isNotBlank() } ?: tabUrl
-                WebZoom.apply(wv, textZoom, uiZoom, url)
+                WebZoom.apply(wv, textZoom, elementZoom, url)
             } catch (t: Throwable) {
                 CrashLogger.log(service, "BrowserController.applyTextZoom", t)
             }
@@ -781,7 +792,7 @@ class BrowserController(
                     WebZoom.apply(
                         view,
                         effectiveTextZoom(),
-                        effectiveUiZoom(),
+                        effectiveElementZoom(),
                         view.url ?: tabs.firstOrNull { it.id == tabId }?.url
                     )
                 }
@@ -794,7 +805,7 @@ class BrowserController(
                     WebZoom.apply(
                         view,
                         effectiveTextZoom(),
-                        effectiveUiZoom(),
+                        effectiveElementZoom(),
                         view.url ?: tabs.firstOrNull { it.id == tabId }?.url
                     )
                 }

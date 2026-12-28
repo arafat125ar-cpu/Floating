@@ -9,15 +9,12 @@ import android.widget.LinearLayout
 import android.widget.TextView
 
 /**
- * Scales floating-window chrome (top bar/toolbar/buttons/status/action menu) together with the Aa
- * size control. Web pages and Notes content use full zoom (20–500%); native overlay chrome is
- * capped to a safe range and also fits inside narrow floating windows without clipping controls.
+ * UI text-only scale for the floating window chrome and Notes. Layout padding, button boxes and
+ * margins are intentionally NOT scaled; web-only modes leave this factor at 1.
  */
 object OverlayScale {
-    private const val MIN_FACTOR = 0.65f
-    private const val MAX_FACTOR = 1.5f
-    // Base width of the top bar (drag + 3 mode icons + Aa + minimize + close + margins).
-    private const val BASE_TOPBAR_WIDTH_DP = 228f
+    private const val MIN_FACTOR = 0.5f
+    private const val MAX_FACTOR = 2.0f
 
     @Volatile
     var factor: Float = 1f
@@ -27,20 +24,12 @@ object OverlayScale {
         factor = 1f
     }
 
-    fun updateForZoom(zoomPercent: Int, windowWidthPx: Int = 0, density: Float = 1f) {
-        var next = (zoomPercent / 100f).coerceIn(MIN_FACTOR, MAX_FACTOR)
-        if (windowWidthPx > 0 && density > 0f) {
-            val widthDp = windowWidthPx / density
-            val fit = widthDp / BASE_TOPBAR_WIDTH_DP
-            next = minOf(next, fit.coerceAtLeast(MIN_FACTOR))
-        }
-        factor = next.coerceIn(MIN_FACTOR, MAX_FACTOR)
+    fun updateForZoom(zoomPercent: Int) {
+        factor = (zoomPercent / 100f).coerceIn(MIN_FACTOR, MAX_FACTOR)
     }
 
-    fun px(context: Context, baseDp: Int): Int =
-        (baseDp * context.resources.displayMetrics.density * factor + 0.5f)
-            .toInt()
-            .coerceAtLeast(1)
+    /** Fixed layout size (not affected by UI text zoom). */
+    fun px(context: Context, baseDp: Int): Int = context.dp(baseDp)
 
     fun sp(baseSp: Float): Float = (baseSp * factor).coerceAtLeast(4f)
 }

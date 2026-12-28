@@ -37,39 +37,37 @@ object WebAppearance {
 }
 
 /**
- * Page zoom that follows the selected [ResizeMode]:
- * - BOTH: CSS zoom on the page root so text, buttons, images and layout scale together.
- * - TEXT: native WebSettings.textZoom so only text scales and page layout/controls stay put.
- * - UI: CSS zoom scales layout/buttons/images while an inverse textZoom keeps text glyph size steady.
+ * Web page zoom. Text and element (buttons/images/layout) scale are stored separately so the
+ * Aa panel can change text only, elements only, or both. Floating-window chrome is not touched.
  *
- * Video hosts (YouTube) always fall back to native textZoom so CSS zoom never disturbs the player.
- * For other pages, CSS zoom changes are deferred while a video/audio element is playing so resizing
- * the floating window does not interrupt playback.
+ * CSS zoom always scales elements/layout. Native WebSettings.textZoom is adjusted inversely so the
+ * net text size follows the stored text zoom exactly. Video hosts use native text zoom only, because
+ * CSS zoom can disturb their players.
  */
 object WebZoom {
     fun apply(
         wv: WebView,
         textZoomPercent: Int,
-        uiZoomPercent: Int,
+        elementZoomPercent: Int,
         url: String? = wv.url
     ) {
         val textZoom = textZoomPercent.coerceIn(
             SettingsStore.EFFECTIVE_TEXT_ZOOM_MIN,
             SettingsStore.EFFECTIVE_TEXT_ZOOM_MAX
         )
-        val uiZoom = uiZoomPercent.coerceIn(
+        val elementZoom = elementZoomPercent.coerceIn(
             SettingsStore.EFFECTIVE_TEXT_ZOOM_MIN,
             SettingsStore.EFFECTIVE_TEXT_ZOOM_MAX
         )
         // Video hosts: CSS zoom can disturb the player, so use native text zoom only.
         val useCssZoom = !isVideoHost(url)
-        // CSS zoom scales UI/layout; the inverse native text zoom keeps text at textZoom.
+        // CSS zoom scales elements/layout; inverse native text zoom keeps net text at textZoom.
         val targetTextZoom = if (!useCssZoom) {
             textZoom
         } else {
-            (100.0 * textZoom / uiZoom).roundToInt().coerceIn(1, 1000)
+            (100.0 * textZoom / elementZoom).roundToInt().coerceIn(1, 1000)
         }
-        val scale = if (useCssZoom) uiZoom / 100.0 else 1.0
+        val scale = if (useCssZoom) elementZoom / 100.0 else 1.0
         val scaleText = String.format(Locale.US, "%.4f", scale)
         val enableText = if (useCssZoom) "true" else "false"
         val js = "(function(){try{" +

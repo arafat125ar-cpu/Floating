@@ -146,7 +146,7 @@ class FloatingService : Service() {
         CrashLogger.install(applicationContext)
         appliedDark = SettingsStore.effectiveDark(this)
         Palette.applyTheme(appliedDark)
-        SettingsStore.ensureUiZoomInitialized(this)
+        SettingsStore.ensureZoomValuesInitialized(this)
         SettingsStore.migrateZoomDefaults(this)
         windowManager = getSystemService(WindowManager::class.java)
         geometry = OverlayGeometry(this)
@@ -1025,15 +1025,15 @@ class FloatingService : Service() {
         val controller = browser ?: return
         val mode = SettingsStore.resizeMode(this)
         val textZoom = controller.effectiveTextZoom()
+        val elementZoom = controller.effectiveElementZoom()
         val uiZoom = controller.effectiveUiZoom()
-        // Chrome always follows the stored UI zoom, so switching mode never changes its size.
-        OverlayScale.updateForZoom(
-            uiZoom,
-            currentWindowWidthPx(),
-            resources.displayMetrics.density
-        )
-        // Keep both independent values visible so switching mode never looks like a value change.
-        textZoomLabel?.text = "T$textZoom U$uiZoom"
+        // Chrome text follows only the UI value; web modes never touch floating-window chrome.
+        OverlayScale.updateForZoom(uiZoom)
+        textZoomLabel?.text = if (mode == ResizeMode.UI) {
+            "UI $uiZoom"
+        } else {
+            "T$textZoom W$elementZoom"
+        }
         val auto = SettingsStore.autoTextZoom(this)
         autoTextButton?.text = if (auto) "Auto ON" else "Auto OFF"
         autoTextButton?.background = roundedBg(
@@ -1041,8 +1041,8 @@ class FloatingService : Service() {
             6f
         )
         autoTextButton?.setTextColor(if (auto) Color.WHITE else Palette.OVERLAY_TEXT)
-        notes?.applyZoom(textZoom, uiZoom, mode)
-        translate?.applyZoom(textZoom, uiZoom)
+        notes?.applyUiZoom(uiZoom)
+        translate?.applyZoom(textZoom, elementZoom)
         refreshChromeMetrics()
         refreshResizeModeButton()
     }
