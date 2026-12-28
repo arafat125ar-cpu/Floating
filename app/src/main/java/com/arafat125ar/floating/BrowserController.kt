@@ -78,6 +78,8 @@ class BrowserController(
     private var paused = false
     private var destroyed = false
     private var customView: View? = null
+    /** WebView -> scale currently applied by the YouTube CSS-height floor (hysteresis state). */
+    private val capScale = java.util.WeakHashMap<WebView, Float>()
     private var customCallback: WebChromeClient.CustomViewCallback? = null
     private var lastCacheCheckAt = 0L
     private var windowWidthPx = 0
@@ -534,10 +536,12 @@ class BrowserController(
     }
 
     /**
-     * YouTube pauses a playing video when the page's CSS viewport height drops below ~300px.
-     * On YouTube only, lay the WebView out larger than the content area and scale it down with
-     * pivot (0,0), so the page always sees at least 340 CSS px of height while the visible result
-     * still fills the window exactly (no cropping, no side gaps).
+     * YouTube pauses a playing video from its own resize listener when the page's CSS viewport
+     * height gets small. With a 340px floor the player still paused at 340-345px, so the floor is
+     * 420px, with hysteresis: the scaled layout engages below 420px and stays engaged until the
+     * window is comfortably taller (450px), so small resizes near the boundary cannot make the
+     * cap flap. The page always sees at least 420px of height while the visible result still
+     * fills the window exactly (no cropping, no side gaps).
      *
      * Layout/transform only — no reload, no JS. Other sites stay MATCH_PARENT at scale 1, and the
      * video fullscreen layer also uses scale 1.
@@ -550,14 +554,23 @@ class BrowserController(
 
         val youtube = customView == null && isYoutubeHost(url)
         val density = wv.resources.displayMetrics.density.takeIf { it > 0f } ?: 1f
-        val minHeightPx = 340f * density
-        val scale = if (youtube) minOf(1f, areaHeight / minHeightPx) else 1f
-        val safeScale = scale.coerceIn(0.2f, 1f)
+        // Engage below 420 CSS px; once engaged keep a 450 CSS px floor until the window passes
+        // that height, then release. Scale is continuous, so neither boundary produces a jump.
+        val capEngagePx = 420f * density
+        val capHoldPx = 450f * density
+        val wasCapped = capScale[wv] != null
+        val engaged = youtube && areaHeight < (if (wasCapped) capHoldPx else capEngagePx)
+        val floorPx = if (wasCapped) capHoldPx else capEngagePx
+        val safeScale = if (engaged) {
+            minOf(1f, areaHeight / floorPx).coerceIn(0.2f, 1f)
+        } else {
+            1f
+        }
 
         val lp = wv.layoutParams as? FrameLayout.LayoutParams ?: return
         val targetWidth: Int
         val targetHeight: Int
-        if (youtube) {
+        if (engaged) {
             targetWidth = (areaWidth / safeScale).roundToInt().coerceAtLeast(1)
             targetHeight = (areaHeight / safeScale).roundToInt().coerceAtLeast(1)
         } else {
@@ -567,6 +580,8 @@ class BrowserController(
 
         val scaleChanged = wv.scaleX != safeScale || wv.scaleY != safeScale
         val layoutChanged = lp.width != targetWidth || lp.height != targetHeight
+        // Track the state before the early return so hysteresis is not lost on no-op passes.
+        if (engaged) capScale[wv] = safeScale else capScale.remove(wv)
         if (!layoutChanged && !scaleChanged) return
 
         if (layoutChanged) {
@@ -581,21 +596,17 @@ class BrowserController(
         }
         wv.pivotX = 0f
         wv.pivotY = 0f
-        wv.scaleX = if (youtube) safeScale else 1f
-        wv.scaleY = if (youtube) safeScale else 1f
+        wv.scaleX = safeScale
+        wv.scaleY = safeScale
         wv.requestLayout()
 
         val capLabel = (wv as? DiagWebView)?.diagLabel ?: "webview"
-        if (youtube) {
-            DiagResize.onCap(
-                capLabel,
-                if (targetWidth == FrameLayout.LayoutParams.MATCH_PARENT) areaWidth else targetWidth,
-                targetHeight,
-                safeScale
-            )
-        } else {
-            DiagResize.onCap(capLabel, areaWidth, areaHeight, 1f)
-        }
+        DiagResize.onCap(
+            capLabel,
+            if (targetWidth == FrameLayout.LayoutParams.MATCH_PARENT) areaWidth else targetWidth,
+            if (targetHeight == FrameLayout.LayoutParams.MATCH_PARENT) areaHeight else targetHeight,
+            safeScale
+        )
     }
 
     private fun tabUrl(tabId: Long, wv: WebView? = null): String? {
