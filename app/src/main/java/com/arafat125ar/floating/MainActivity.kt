@@ -367,6 +367,25 @@ class MainActivity : Activity() {
                 Palette.MUTED
             ).apply { setLineSpacing(0f, 1.15f) }
         )
+        addSpaced(
+            appearanceCard,
+            makeText(
+                "Per-site T/W zoom reset: prottek site er saved T/W zoom override clear korbe, " +
+                    "abar global default T/W use hobe. UI zoom global — eta clear hoy na, " +
+                    "ar Per-site tuning er Floor/Hold change hoy na.",
+                11f,
+                Palette.MUTED
+            ).apply { setLineSpacing(0f, 1.15f) },
+            14
+        )
+        val clearZoomOverrides = secondaryButton("Clear all site T/W zoom overrides").apply {
+            setOnClickListener {
+                SettingsStore.clearAllSiteZoomOverrides(this@MainActivity)
+                FloatingController.refreshRunning(this@MainActivity)
+                toast("Shob site er T/W zoom override clear — global default T/W active")
+            }
+        }
+        addSpaced(appearanceCard, clearZoomOverrides, 8)
 
         // Per-site tuning card (synchronised with the bookmark list).
         val siteCard = card()
@@ -384,21 +403,26 @@ class MainActivity : Activity() {
         )
         siteTuningList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         addSpaced(siteCard, siteTuningList, 2)
-        val clearAll = makeText("Clear all site data", 11f, Palette.MUTED, bold = true).apply {
-            gravity = Gravity.CENTER
-            background = roundedBg(Palette.SURFACE_2, 8f, Palette.STROKE, 1f)
-            setPadding(dp(10), dp(7), dp(10), dp(7))
-            isClickable = true
-            isFocusable = true
+        addSpaced(
+            siteCard,
+            makeText(
+                "Per-site tuning reset: shob bookmark site er saved ON/OFF, Floor ar Hold clear kore " +
+                    "abar default ON, 420 / 450 e ferabe. T/W zoom override clear hoy na — " +
+                    "tar jonno Appearance section er button.",
+                11f,
+                Palette.MUTED
+            ).apply { setLineSpacing(0f, 1.15f) },
+            16
+        )
+        val clearTuning = secondaryButton("Clear all per-site tuning").apply {
             setOnClickListener {
                 SettingsStore.clearAllSiteViewports(this@MainActivity)
-                SettingsStore.clearAllSiteZoomOverrides(this@MainActivity)
                 FloatingController.refreshRunning(this@MainActivity)
-                toast("Sob site reset — default 420 / 450")
+                toast("Shob per-site tuning reset — default ON, 420 / 450")
                 renderSiteTuning()
             }
         }
-        addSpaced(siteCard, clearAll, 16)
+        addSpaced(siteCard, clearTuning, 8)
 
         // Translate languages card.
         val langCard = card()
