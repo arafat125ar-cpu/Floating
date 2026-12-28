@@ -543,20 +543,16 @@ class BrowserController(
      * cap flap. The page always sees at least 420px of height while the visible result still
      * fills the window exactly (no cropping, no side gaps).
      *
-     * Layout/transform only — no reload, no JS. Other sites stay MATCH_PARENT at scale 1.
-     *
-     * While the native video fullscreen view is showing, the WebView layout is left untouched:
-     * changing its viewport mid-fullscreen makes YouTube's own resize listener exit fullscreen
-     * immediately (and pause). Teardown re-applies the layout afterwards.
+     * Layout/transform only — no reload, no JS. Other sites stay MATCH_PARENT at scale 1, and the
+     * video fullscreen layer also uses scale 1.
      */
     private fun applyContentWidth(wv: WebView, url: String?) {
-        if (customView != null) return
         val parent = wv.parent as? View ?: return
         val areaWidth = parent.width
         val areaHeight = parent.height
         if (areaWidth <= 0 || areaHeight <= 0) return
 
-        val youtube = isYoutubeHost(url)
+        val youtube = customView == null && isYoutubeHost(url)
         val density = wv.resources.displayMetrics.density.takeIf { it > 0f } ?: 1f
         // Engage below 420 CSS px; once engaged keep a 450 CSS px floor until the window passes
         // that height, then release. Scale is continuous, so neither boundary produces a jump.
@@ -1044,11 +1040,7 @@ class BrowserController(
                     callback.onCustomViewHidden()
                     return
                 }
-                DiagLog.event(
-                    "native-fullscreen",
-                    "onShowCustomView tab$tabId view=${view.javaClass.name} " +
-                        "wv=${wv.width}x${wv.height} scale=${wv.scaleX} viewport=untouched"
-                )
+                DiagLog.event("native-fullscreen", "onShowCustomView tab$tabId view=${view.javaClass.name}")
                 customView = view
                 customCallback = callback
                 try {
@@ -1066,8 +1058,8 @@ class BrowserController(
                 )
                 fullscreenContainer.visibility = View.VISIBLE
                 fullscreenExit.visibility = View.VISIBLE
-                // Keep the WebView viewport as-is while fullscreen is showing; changing its
-                // layout here triggers a resize event and YouTube exits fullscreen right away.
+                // Video fullscreen uses scale 1; the cap is re-applied after teardown.
+                applyContentWidth(wv, wv.url)
             }
 
             override fun onHideCustomView() {
