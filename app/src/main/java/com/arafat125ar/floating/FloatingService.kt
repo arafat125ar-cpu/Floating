@@ -19,8 +19,8 @@ import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.hardware.display.DisplayManager
-import android.media.AudioAttributes
 import android.media.AudioManager
+import android.media.AudioPlaybackConfiguration
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -1198,9 +1198,10 @@ class FloatingService : Service() {
         try {
             val am = getSystemService(AudioManager::class.java) ?: return
             val callback = object : AudioManager.AudioPlaybackCallback() {
-                override fun onPlaybackConfigChanged(configs: MutableList<AudioAttributes>?) {
-                    val summary = configs?.joinToString(",") { attrs ->
-                        "usage=${attrs.usage} content=${attrs.contentType}"
+                override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>?) {
+                    val summary = configs?.joinToString(",") { cfg ->
+                        "usage=${cfg.audioAttributes.usage} content=${cfg.audioAttributes.contentType}" +
+                            " state=${cfg.playerState}"
                     } ?: "none"
                     DiagLog.add("audio-playback", "active configs=[$summary] isMusicActive=${am.isMusicActive}")
                 }
