@@ -357,11 +357,140 @@ class MainActivity : Activity() {
                 "Step 1–50% er moddhe jekono value hote pare. Text size onek niche (base 30% porjonto) " +
                     "ba onek upore (base 300% porjonto) neya jabe. Auto ON thakle window width onujayi zoom scale hoy (Auto OFF e fixed zoom); button-ta tap korlei ON/OFF sathe sathe apply hoy. " +
                     "Aa panel er mode button 4-ta mode cycle kore: T+W = webpage er text + onno element (button/image/layout) ek sathe, T = webpage er shudhu text, W = webpage er shudhu onno element (text same), UI = shudhu floating window / Notes er text. " +
-                    "Web mode gulote (T+W/T/W) floating window er top bar, toolbar ba onno UI scale hoy na. UI mode e text, padding, margin ar button box ek sathe ek e factor e scale hoy, tai puro floating window ar Notes ekta unit hisebe controllable thake. Aa label e T = web text, W = web element, UI = UI scale alada dekhay. Mode switch korle kono value change hoy na.",
+                    "Web mode gulote (T+W/T/W) floating window er top bar, toolbar ba onno UI scale hoy na. UI mode e text, padding, margin ar button box ek sathe ek e factor e scale hoy, tai puro floating window ar Notes ekta unit hisebe controllable thake. Aa label e T = web text, W = web element, UI = UI scale alada dekhay. Mode switch korle kono value change hoy na. " +
+                    "Prottek site er T/W value alada save hoy — oi site e abar ashle shesh value-ta-i apply hoy. UI mode shob site e common.",
                 11f,
                 Palette.MUTED
             ).apply { setLineSpacing(0f, 1.15f) }
         )
+
+        // Per-site tuning card.
+        val siteCard = card()
+        content.addView(siteCard)
+        cardTitle(siteCard, "Per-site tuning")
+        siteCard.addView(
+            makeText(
+                "Facebook, Instagram ar ChatGPT te choto window e page-ke boro CSS viewport dekhano hoy, " +
+                    "tarpor scale kore window e fit kora hoy. Floor = je height theke scale shuru, Hold = " +
+                    "scale chere deyar height. Default 420 / 450.",
+                12f,
+                Palette.MUTED
+            ).apply { setLineSpacing(0f, 1.15f) }
+        )
+        for (key in SettingsStore.SITE_VIEWPORT_KEYS) {
+            val config = SettingsStore.siteViewport(this, key)
+                ?: SettingsStore.defaultSiteViewport(key)
+                ?: continue
+            val label = SettingsStore.siteDisplayName(key)
+            addSpaced(siteCard, makeText(label, 14f, Palette.TEXT, bold = true), 16)
+            val stateRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val stateText = makeText(
+                if (config.enabled) "ON" else "OFF",
+                13f,
+                if (config.enabled) Palette.OK else Palette.MUTED,
+                bold = true
+            )
+            stateRow.addView(
+                stateText,
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            )
+            val toggle = secondaryButton(if (config.enabled) "Turn OFF" else "Turn ON").apply {
+                setOnClickListener {
+                    SettingsStore.setSiteViewport(
+                        this@MainActivity,
+                        key,
+                        config.copy(enabled = !config.enabled)
+                    )
+                    FloatingController.refreshRunning(this@MainActivity)
+                    recreate()
+                }
+            }
+            stateRow.addView(toggle)
+            addSpaced(siteCard, stateRow, 6)
+
+            if (config.enabled) {
+                val fieldsRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                val floorInput = makeNumberInput(config.minCssHeightPx)
+                val holdInput = makeNumberInput(config.holdCssHeightPx)
+                fieldsRow.addView(
+                    makeText("Floor", 12f, Palette.MUTED, bold = true),
+                    LinearLayout.LayoutParams(dp(42), LinearLayout.LayoutParams.WRAP_CONTENT)
+                )
+                fieldsRow.addView(
+                    floorInput,
+                    LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                )
+                fieldsRow.addView(
+                    makeText("Hold", 12f, Palette.MUTED, bold = true),
+                    LinearLayout.LayoutParams(dp(40), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                        leftMargin = dp(8)
+                    }
+                )
+                fieldsRow.addView(
+                    holdInput,
+                    LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                )
+                val save = secondaryButton("Save").apply {
+                    setOnClickListener {
+                        val floor = floorInput.text.toString().toIntOrNull() ?: config.minCssHeightPx
+                        val hold = holdInput.text.toString().toIntOrNull() ?: config.holdCssHeightPx
+                        val saved = config.copy(
+                            minCssHeightPx = floor,
+                            holdCssHeightPx = hold
+                        ).normalized()
+                        SettingsStore.setSiteViewport(this@MainActivity, key, saved)
+                        FloatingController.refreshRunning(this@MainActivity)
+                        toast("$label: floor ${saved.minCssHeightPx}, hold ${saved.holdCssHeightPx}")
+                        recreate()
+                    }
+                }
+                fieldsRow.addView(
+                    save,
+                    LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { leftMargin = dp(8) }
+                )
+                addSpaced(siteCard, fieldsRow, 8)
+            }
+
+            val reset = makeText("Reset $label", 11f, Palette.MUTED, bold = true).apply {
+                gravity = Gravity.CENTER
+                background = roundedBg(Palette.SURFACE_2, 8f, Palette.STROKE, 1f)
+                setPadding(dp(10), dp(7), dp(10), dp(7))
+                isClickable = true
+                isFocusable = true
+                setOnClickListener {
+                    SettingsStore.clearSiteViewport(this@MainActivity, key)
+                    SettingsStore.clearSiteZoomOverride(this@MainActivity, key)
+                    FloatingController.refreshRunning(this@MainActivity)
+                    toast("$label reset — default 420 / 450")
+                    recreate()
+                }
+            }
+            addSpaced(siteCard, reset, 8)
+        }
+        val clearAll = makeText("Clear all site data", 11f, Palette.MUTED, bold = true).apply {
+            gravity = Gravity.CENTER
+            background = roundedBg(Palette.SURFACE_2, 8f, Palette.STROKE, 1f)
+            setPadding(dp(10), dp(7), dp(10), dp(7))
+            isClickable = true
+            isFocusable = true
+            setOnClickListener {
+                SettingsStore.clearAllSiteViewports(this@MainActivity)
+                SettingsStore.clearAllSiteZoomOverrides(this@MainActivity)
+                FloatingController.refreshRunning(this@MainActivity)
+                toast("Sob site reset — default 420 / 450")
+                recreate()
+            }
+        }
+        addSpaced(siteCard, clearAll, 16)
 
         // Translate languages card.
         val langCard = card()
@@ -543,6 +672,20 @@ class MainActivity : Activity() {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             background = roundedBg(Palette.SURFACE_2, 10f, Palette.STROKE, 1f)
             setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+    }
+
+    private fun makeNumberInput(initial: Int): EditText {
+        return EditText(this).apply {
+            setText(initial.toString())
+            setTextColor(Palette.TEXT)
+            hint = "420"
+            setHintTextColor(Palette.MUTED)
+            textSize = 14f
+            setSingleLine(true)
+            inputType = InputType.TYPE_CLASS_NUMBER
+            background = roundedBg(Palette.SURFACE_2, 10f, Palette.STROKE, 1f)
+            setPadding(dp(10), dp(8), dp(10), dp(8))
         }
     }
 

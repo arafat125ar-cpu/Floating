@@ -1126,6 +1126,8 @@ class FloatingService : Service() {
     private fun refreshFromSettings() {
         syncThemeIfNeeded()
         browser?.refreshHomePages()
+        browser?.refreshSiteSettings()
+        refreshTextZoomUi()
         translate?.refreshLanguages()
     }
 
@@ -1640,7 +1642,8 @@ class FloatingService : Service() {
             onToast = { message -> showToast(message) },
             onStatusChanged = { tabId, loading, error ->
                 handleBrowserStatus(tabId, loading, error)
-            }
+            },
+            onSiteChanged = { refreshTextZoomUi() }
         )
         browser = controller
 

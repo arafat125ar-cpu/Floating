@@ -41,7 +41,8 @@ class BrowserController(
     private val fullscreenExit: View,
     private val onTabsChanged: () -> Unit,
     private val onToast: (String) -> Unit,
-    private val onStatusChanged: (tabId: Long, loading: Boolean, error: String?) -> Unit
+    private val onStatusChanged: (tabId: Long, loading: Boolean, error: String?) -> Unit,
+    private val onSiteChanged: () -> Unit = {}
 ) {
     data class Tab(
         val id: Long,
@@ -138,6 +139,7 @@ class BrowserController(
         loadTab(tab, wv)
         notifyTabs()
         notifyStatus(tab.id)
+        onSiteChanged()
         onToast("New tab khola holo")
     }
 
@@ -177,6 +179,7 @@ class BrowserController(
             loadTab(tab, wv)
             notifyTabs()
             notifyStatus(tab.id)
+            onSiteChanged()
             return
         }
 
@@ -186,12 +189,15 @@ class BrowserController(
             val existing = webViews[next.id]
             if (existing != null) {
                 existing.visibility = View.VISIBLE
+                applyContentWidth(existing, tabUrl(next.id, existing))
+                applyZoomToWebView(existing, tabUrl(next.id, existing))
                 if (!paused) resumeTab(existing)
             } else {
                 val wv = ensureWebView(next)
                 loadTab(next, wv)
             }
             notifyStatus(next.id)
+            onSiteChanged()
         }
         notifyTabs()
     }
@@ -288,6 +294,13 @@ class BrowserController(
         }
     }
 
+    /** Re-applies per-site layout and zoom after the app settings changed. */
+    fun refreshSiteSettings() {
+        refreshContentWidth()
+        applyTextZoomToAll(force = true)
+        onSiteChanged()
+    }
+
     /** Lays out the cap once the content area has its real size (first measure after a resize). */
     fun postContentWidthRefresh() {
         webContainer.post { refreshContentWidth() }
@@ -295,13 +308,23 @@ class BrowserController(
 
     fun effectiveTextZoom(): Int {
         val width = if (windowWidthPx > 0) windowWidthPx else service.currentWindowWidthPx()
-        return computeZoom(SettingsStore.textZoomBase(service), width)
+        val site = SettingsStore.siteKeyForUrl(activeTab?.url)
+        return computeZoom(effectiveTextBase(site), width)
     }
 
     fun effectiveElementZoom(): Int {
         val width = if (windowWidthPx > 0) windowWidthPx else service.currentWindowWidthPx()
-        return computeZoom(SettingsStore.webElementZoomBase(service), width)
+        val site = SettingsStore.siteKeyForUrl(activeTab?.url)
+        return computeZoom(effectiveElementBase(site), width)
     }
+
+    private fun effectiveTextBase(site: String?): Int =
+        SettingsStore.siteZoomOverride(service, site)?.textZoom
+            ?: SettingsStore.textZoomBase(service)
+
+    private fun effectiveElementBase(site: String?): Int =
+        SettingsStore.siteZoomOverride(service, site)?.elementZoom
+            ?: SettingsStore.webElementZoomBase(service)
 
     fun effectiveUiZoom(): Int {
         val width = if (windowWidthPx > 0) windowWidthPx else service.currentWindowWidthPx()
@@ -320,20 +343,31 @@ class BrowserController(
 
     fun adjustTextZoom(deltaPercent: Int): Int {
         val mode = SettingsStore.resizeMode(service)
+        val site = SettingsStore.siteKeyForUrl(activeTab?.url)
+        val siteOverride = SettingsStore.siteZoomOverride(service, site)
+        var textBase = siteOverride?.textZoom ?: SettingsStore.textZoomBase(service)
+        var elementBase = siteOverride?.elementZoom ?: SettingsStore.webElementZoomBase(service)
         if (mode.editsWebText) {
-            val base = (SettingsStore.textZoomBase(service) + deltaPercent)
-                .coerceIn(BASE_ZOOM_MIN, BASE_ZOOM_MAX)
-            SettingsStore.setTextZoomBase(service, base)
+            textBase = (textBase + deltaPercent).coerceIn(BASE_ZOOM_MIN, BASE_ZOOM_MAX)
         }
         if (mode.editsWebElements) {
-            val base = (SettingsStore.webElementZoomBase(service) + deltaPercent)
-                .coerceIn(BASE_ZOOM_MIN, BASE_ZOOM_MAX)
-            SettingsStore.setWebElementZoomBase(service, base)
+            elementBase = (elementBase + deltaPercent).coerceIn(BASE_ZOOM_MIN, BASE_ZOOM_MAX)
         }
         if (mode.editsUi) {
             val base = (SettingsStore.uiZoomBase(service) + deltaPercent)
                 .coerceIn(BASE_ZOOM_MIN, BASE_ZOOM_MAX)
             SettingsStore.setUiZoomBase(service, base)
+        }
+        if (mode.editsWebText || mode.editsWebElements) {
+            if (site != null) {
+                // Save the latest value for this site; UI mode above stays global.
+                SettingsStore.setSiteZoomOverride(service, site, textBase, elementBase)
+            } else {
+                if (mode.editsWebText) SettingsStore.setTextZoomBase(service, textBase)
+                if (mode.editsWebElements) {
+                    SettingsStore.setWebElementZoomBase(service, elementBase)
+                }
+            }
         }
         applyTextZoomToAll(force = true)
         return effectiveDisplayZoom()
@@ -354,10 +388,16 @@ class BrowserController(
     }
 
     fun resetTextZoom(): Int {
-        SettingsStore.setTextZoomBase(service, 100)
-        SettingsStore.setWebElementZoomBase(service, 100)
-        SettingsStore.setUiZoomBase(service, 100)
-        SettingsStore.setAutoTextZoom(service, true)
+        val site = SettingsStore.siteKeyForUrl(activeTab?.url)
+        if (site != null) {
+            // Reset returns this site to the global defaults instead of inventing a 100% override.
+            SettingsStore.clearSiteZoomOverride(service, site)
+        } else {
+            SettingsStore.setTextZoomBase(service, 100)
+            SettingsStore.setWebElementZoomBase(service, 100)
+            SettingsStore.setUiZoomBase(service, 100)
+            SettingsStore.setAutoTextZoom(service, true)
+        }
         applyTextZoomToAll(force = true)
         return effectiveDisplayZoom()
     }
@@ -521,7 +561,9 @@ class BrowserController(
         val newWv = ensureWebView(newTab)
         newWv.visibility = View.VISIBLE
         applyContentWidth(newWv, tabUrl(newId, newWv))
+        applyZoomToWebView(newWv, tabUrl(newId, newWv))
         if (!paused) resumeTab(newWv)
+        onSiteChanged()
     }
 
     /** True for youtube.com and its subdomains (m.youtube.com, music.youtube.com, ...). */
@@ -536,6 +578,18 @@ class BrowserController(
     }
 
     /**
+     * The site's configured CSS viewport floor, if any. YouTube keeps its own hard-coded 420/450
+     * behavior so its existing resize/pause handling is untouched; other supported sites use the
+     * persisted per-site values (Facebook, Instagram, ChatGPT default to 420/450, enabled).
+     */
+    private fun siteViewportConfig(url: String?): SettingsStore.SiteViewportConfig? {
+        val key = SettingsStore.siteKeyForUrl(url) ?: return null
+        if (key == "youtube.com") return null
+        val config = SettingsStore.siteViewport(service, key) ?: return null
+        return if (config.enabled) config else null
+    }
+
+    /**
      * YouTube pauses a playing video from its own resize listener when the page's CSS viewport
      * height gets small. With a 340px floor the player still paused at 340-345px, so the floor is
      * 420px, with hysteresis: the scaled layout engages below 420px and stays engaged until the
@@ -543,8 +597,8 @@ class BrowserController(
      * cap flap. The page always sees at least 420px of height while the visible result still
      * fills the window exactly (no cropping, no side gaps).
      *
-     * Layout/transform only — no reload, no JS. Other sites stay MATCH_PARENT at scale 1, and the
-     * video fullscreen layer also uses scale 1.
+     * Layout/transform only — no reload, no JS. Other sites stay MATCH_PARENT at scale 1 unless
+     * they have an enabled per-site config, and the video fullscreen layer also uses scale 1.
      */
     private fun applyContentWidth(wv: WebView, url: String?) {
         val parent = wv.parent as? View ?: return
@@ -553,19 +607,25 @@ class BrowserController(
         if (areaWidth <= 0 || areaHeight <= 0) return
 
         val youtube = customView == null && isYoutubeHost(url)
+        val siteConfig = if (customView == null && !youtube) siteViewportConfig(url) else null
         val density = wv.resources.displayMetrics.density.takeIf { it > 0f } ?: 1f
-        // Engage below 420 CSS px; once engaged keep a 450 CSS px floor until the window passes
-        // that height, then release. Scale is continuous, so neither boundary produces a jump.
-        val capEngagePx = 420f * density
-        val capHoldPx = 450f * density
+        // Engage below the floor; once engaged keep the higher hold floor until the window passes
+        // it, then release. Scale is continuous, so neither boundary produces a jump.
+        val capEngagePx = (siteConfig?.minCssHeightPx ?: 420) * density
+        val capHoldPx = (siteConfig?.holdCssHeightPx ?: 450) * density
+        val widthFloorPx = (siteConfig?.minCssWidthPx ?: 0) * density
         val wasCapped = capScale[wv] != null
-        val engaged = youtube && areaHeight < (if (wasCapped) capHoldPx else capEngagePx)
-        val floorPx = if (wasCapped) capHoldPx else capEngagePx
-        val safeScale = if (engaged) {
-            minOf(1f, areaHeight / floorPx).coerceIn(0.2f, 1f)
+        val heightEngaged = (youtube || siteConfig != null) &&
+            areaHeight < (if (wasCapped) capHoldPx else capEngagePx)
+        val widthEngaged = siteConfig != null && widthFloorPx > 0f && areaWidth < widthFloorPx
+        val engaged = heightEngaged || widthEngaged
+        val heightScale = if (heightEngaged) {
+            minOf(1f, areaHeight / (if (wasCapped) capHoldPx else capEngagePx))
         } else {
             1f
         }
+        val widthScale = if (widthEngaged) minOf(1f, areaWidth / widthFloorPx) else 1f
+        val safeScale = minOf(heightScale, widthScale).coerceIn(0.2f, 1f)
 
         val lp = wv.layoutParams as? FrameLayout.LayoutParams ?: return
         val targetWidth: Int
@@ -626,17 +686,9 @@ class BrowserController(
             )
         )
         wv.visibility = if (tab.id == activeId) View.VISIBLE else View.GONE
-        applyContentWidth(wv, tab.url.takeIf { it.isNotBlank() } ?: wv.url)
-        try {
-            WebZoom.apply(
-                wv,
-                effectiveTextZoom(),
-                effectiveElementZoom(),
-                tab.url.takeIf { it.isNotBlank() } ?: wv.url
-            )
-        } catch (t: Throwable) {
-            CrashLogger.log(service, "BrowserController.ensureWebView.textZoom", t)
-        }
+        val initialUrl = tab.url.takeIf { it.isNotBlank() } ?: wv.url
+        applyContentWidth(wv, initialUrl)
+        applyZoomToWebView(wv, initialUrl)
         if (tab.id != activeId || paused) pauseTabMedia(wv)
         return wv
     }
@@ -767,20 +819,36 @@ class BrowserController(
         return zoom.coerceIn(MIN_ZOOM, MAX_ZOOM)
     }
 
+    private fun currentZoomWidthPx(): Int =
+        if (windowWidthPx > 0) windowWidthPx else service.currentWindowWidthPx()
+
+    /** Applies the T/W zoom that belongs to this WebView's own URL (not the active tab's). */
+    private fun applyZoomToWebView(wv: WebView, url: String?, widthPx: Int = currentZoomWidthPx()) {
+        try {
+            val effectiveUrl = url?.takeIf { it.isNotBlank() } ?: wv.url
+            val site = SettingsStore.siteKeyForUrl(effectiveUrl)
+            WebZoom.apply(
+                wv,
+                computeZoom(effectiveTextBase(site), widthPx),
+                computeZoom(effectiveElementBase(site), widthPx),
+                effectiveUrl
+            )
+        } catch (t: Throwable) {
+            CrashLogger.log(service, "BrowserController.applyZoomToWebView", t)
+        }
+    }
+
     private fun applyTextZoomToAll(force: Boolean) {
+        val width = currentZoomWidthPx()
         val textZoom = effectiveTextZoom()
         val elementZoom = effectiveElementZoom()
         if (!force && textZoom == lastAppliedTextZoom && elementZoom == lastAppliedElementZoom) return
         lastAppliedTextZoom = textZoom
         lastAppliedElementZoom = elementZoom
         for ((id, wv) in webViews) {
-            try {
-                val tabUrl = tabs.firstOrNull { it.id == id }?.url?.takeIf { it.isNotBlank() }
-                val url = wv.url?.takeIf { it.isNotBlank() } ?: tabUrl
-                WebZoom.apply(wv, textZoom, elementZoom, url)
-            } catch (t: Throwable) {
-                CrashLogger.log(service, "BrowserController.applyTextZoom", t)
-            }
+            val tabUrl = tabs.firstOrNull { it.id == id }?.url?.takeIf { it.isNotBlank() }
+            val url = wv.url?.takeIf { it.isNotBlank() } ?: tabUrl
+            applyZoomToWebView(wv, url, width)
         }
     }
 
@@ -815,6 +883,7 @@ class BrowserController(
 
     private fun updateTabUrlFromWeb(tab: Tab, url: String?) {
         if (url.isNullOrBlank() || url == "about:blank") return
+        val before = SettingsStore.siteKeyForUrl(tab.url)
         if (url.startsWith(HOME_BASE_URL)) {
             tab.home = true
             tab.url = ""
@@ -822,6 +891,10 @@ class BrowserController(
         } else {
             tab.home = false
             tab.url = url
+        }
+        if (tab.id == activeId && SettingsStore.siteKeyForUrl(tab.url) != before) {
+            applyTextZoomToAll(force = true)
+            onSiteChanged()
         }
     }
 
@@ -918,7 +991,10 @@ class BrowserController(
                 val current = tabs.firstOrNull { it.id == tabId } ?: return
                 DiagLog.event("native-url", "onPageStarted tab$tabId $url")
                 updateTabUrlFromWeb(current, url)
-                if (view != null) applyContentWidth(view, url ?: view.url)
+                if (view != null) {
+                    applyContentWidth(view, url ?: view.url)
+                    applyZoomToWebView(view, url ?: view.url)
+                }
                 tabErrors.remove(tabId)
                 tabLoading[tabId] = true
                 if (tabId == activeId) notifyStatus(tabId)
@@ -931,6 +1007,7 @@ class BrowserController(
                     if (current != null) updateTabUrlFromWeb(current, url)
                     DiagLog.event("native-url", "doUpdateVisitedHistory tab$tabId $url")
                     applyContentWidth(view, url ?: view.url)
+                    applyZoomToWebView(view, url ?: view.url)
                     if (WebZoom.isVideoHost(url ?: view.url)) {
                         view.evaluateJavascript(DiagScript.environment, null)
                     }
@@ -940,11 +1017,9 @@ class BrowserController(
             override fun onPageCommitVisible(view: WebView?, url: String?) {
                 super.onPageCommitVisible(view, url)
                 if (view != null && webViews[tabId] === view) {
-                    WebZoom.apply(
+                    applyZoomToWebView(
                         view,
-                        effectiveTextZoom(),
-                        effectiveElementZoom(),
-                        view.url ?: tabs.firstOrNull { it.id == tabId }?.url
+                        view.url ?: url ?: tabs.firstOrNull { it.id == tabId }?.url
                     )
                 }
             }
@@ -961,11 +1036,9 @@ class BrowserController(
                         view.evaluateJavascript(DiagScript.youtube, null)
                         view.evaluateJavascript(DiagScript.environment, null)
                     }
-                    WebZoom.apply(
+                    applyZoomToWebView(
                         view,
-                        effectiveTextZoom(),
-                        effectiveElementZoom(),
-                        view.url ?: tabs.firstOrNull { it.id == tabId }?.url
+                        view.url ?: url ?: tabs.firstOrNull { it.id == tabId }?.url
                     )
                 }
                 val current = tabs.firstOrNull { it.id == tabId } ?: return

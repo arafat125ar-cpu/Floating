@@ -2,8 +2,8 @@ package com.arafat125ar.floating
 
 import android.content.Context
 import android.content.res.Configuration
+import android.net.Uri
 import android.util.Base64
-import java.net.URI
 
 data class Bookmark(val title: String, val url: String)
 
@@ -50,6 +50,8 @@ object SettingsStore {
     private const val KEY_TEXT_ZOOM_STEP = "text_zoom_step"
     private const val KEY_AUTO_TEXT_ZOOM = "auto_text_zoom"
     private const val KEY_RESIZE_MODE = "resize_mode"
+    private const val KEY_SITE_VIEWPORT = "site_viewport_json"
+    private const val KEY_SITE_ZOOM = "site_zoom_json"
     private const val KEY_HOME_MIGRATED = "home_migrated_v2"
     private const val KEY_ZOOM_SAFE_MIGRATED = "zoom_safe_v3"
     private const val OLD_DEFAULT_HOME = "https://www.youtube.com/"
@@ -99,6 +101,175 @@ object SettingsStore {
             .putBoolean(KEY_AUTO_TEXT_ZOOM, true)
             .putString(KEY_RESIZE_MODE, ResizeMode.WEB_BOTH.key)
             .apply()
+    }
+
+    /** Per-site CSS viewport floor: the page sees a larger viewport, the WebView is scaled down. */
+    data class SiteViewportConfig(
+        val enabled: Boolean,
+        val minCssHeightPx: Int,
+        val holdCssHeightPx: Int,
+        val minCssWidthPx: Int = 0
+    ) {
+        fun normalized(): SiteViewportConfig {
+            val minH = minCssHeightPx.coerceIn(200, 1200)
+            return copy(
+                minCssHeightPx = minH,
+                holdCssHeightPx = holdCssHeightPx.coerceIn(minH, 1400),
+                minCssWidthPx = minCssWidthPx.coerceIn(0, 1600)
+            )
+        }
+    }
+
+    /** Per-site text/element zoom bases. UI zoom stays global-only. */
+    data class SiteZoomOverride(val textZoom: Int, val elementZoom: Int)
+
+    val SITE_VIEWPORT_KEYS = listOf("facebook.com", "instagram.com", "chatgpt.com")
+
+    private val DEFAULT_SITE_VIEWPORTS = mapOf(
+        "facebook.com" to SiteViewportConfig(true, 420, 450),
+        "instagram.com" to SiteViewportConfig(true, 420, 450),
+        "chatgpt.com" to SiteViewportConfig(true, 420, 450)
+    )
+
+    fun siteDisplayName(siteKey: String): String = when (siteKey) {
+        "facebook.com" -> "Facebook"
+        "instagram.com" -> "Instagram"
+        "chatgpt.com" -> "ChatGPT"
+        "youtube.com" -> "YouTube"
+        else -> siteKey
+    }
+
+    /**
+     * Canonical per-site key: subdomains collapse to one entry so m.facebook.com and
+     * www.facebook.com share the same saved settings.
+     */
+    fun siteKeyForUrl(url: String?): String? {
+        if (url.isNullOrBlank()) return null
+        val host = try {
+            Uri.parse(url).host?.lowercase() ?: return null
+        } catch (_: Throwable) {
+            return null
+        }
+        val bare = host.removePrefix("www.")
+        return when {
+            bare == "facebook.com" || bare.endsWith(".facebook.com") ||
+                bare == "fb.com" || bare.endsWith(".fb.com") ||
+                bare == "fb.me" || bare.endsWith(".fb.me") -> "facebook.com"
+            bare == "instagram.com" || bare.endsWith(".instagram.com") ||
+                bare == "instagr.am" -> "instagram.com"
+            bare == "chatgpt.com" || bare.endsWith(".chatgpt.com") ||
+                bare == "chat.openai.com" || bare.endsWith(".chat.openai.com") -> "chatgpt.com"
+            bare == "youtube.com" || bare.endsWith(".youtube.com") ||
+                bare == "youtu.be" -> "youtube.com"
+            else -> bare
+        }
+    }
+
+    fun defaultSiteViewport(siteKey: String): SiteViewportConfig? =
+        DEFAULT_SITE_VIEWPORTS[siteKey]
+
+    private fun readSiteViewports(context: Context): LinkedHashMap<String, SiteViewportConfig> {
+        val result = LinkedHashMap<String, SiteViewportConfig>()
+        val raw = prefs(context).getString(KEY_SITE_VIEWPORT, null)
+        if (raw.isNullOrBlank()) return result
+        try {
+            val root = org.json.JSONObject(raw)
+            for (key in root.keySet()) {
+                val obj = root.optJSONObject(key) ?: continue
+                result[key] = SiteViewportConfig(
+                    enabled = obj.optBoolean("enabled", true),
+                    minCssHeightPx = obj.optInt("minH", 420),
+                    holdCssHeightPx = obj.optInt("holdH", 450),
+                    minCssWidthPx = obj.optInt("minW", 0)
+                ).normalized()
+            }
+        } catch (_: Throwable) {
+            // Corrupted JSON: fall back to defaults.
+        }
+        return result
+    }
+
+    fun siteViewport(context: Context, siteKey: String): SiteViewportConfig? =
+        readSiteViewports(context)[siteKey] ?: DEFAULT_SITE_VIEWPORTS[siteKey]
+
+    fun setSiteViewport(context: Context, siteKey: String, config: SiteViewportConfig) {
+        val map = readSiteViewports(context)
+        map[siteKey] = config.normalized()
+        writeSiteViewports(context, map)
+    }
+
+    fun clearSiteViewport(context: Context, siteKey: String) {
+        val map = readSiteViewports(context)
+        map.remove(siteKey)
+        writeSiteViewports(context, map)
+    }
+
+    fun clearAllSiteViewports(context: Context) {
+        prefs(context).edit().remove(KEY_SITE_VIEWPORT).apply()
+    }
+
+    private fun writeSiteViewports(context: Context, map: Map<String, SiteViewportConfig>) {
+        val root = org.json.JSONObject()
+        for ((key, config) in map) {
+            root.put(
+                key,
+                org.json.JSONObject()
+                    .put("enabled", config.enabled)
+                    .put("minH", config.minCssHeightPx)
+                    .put("holdH", config.holdCssHeightPx)
+                    .put("minW", config.minCssWidthPx)
+            )
+        }
+        prefs(context).edit().putString(KEY_SITE_VIEWPORT, root.toString()).apply()
+    }
+
+    fun siteZoomOverride(context: Context, siteKey: String?): SiteZoomOverride? {
+        if (siteKey.isNullOrBlank()) return null
+        val root = readSiteZoomJson(context).optJSONObject(siteKey) ?: return null
+        return SiteZoomOverride(
+            textZoom = root.optInt("text", DEFAULT_TEXT_ZOOM_BASE)
+                .coerceIn(TEXT_ZOOM_MIN, TEXT_ZOOM_MAX),
+            elementZoom = root.optInt("elements", DEFAULT_TEXT_ZOOM_BASE)
+                .coerceIn(TEXT_ZOOM_MIN, TEXT_ZOOM_MAX)
+        )
+    }
+
+    fun setSiteZoomOverride(
+        context: Context,
+        siteKey: String?,
+        textZoom: Int,
+        elementZoom: Int
+    ) {
+        if (siteKey.isNullOrBlank()) return
+        val root = readSiteZoomJson(context)
+        root.put(
+            siteKey,
+            org.json.JSONObject()
+                .put("text", textZoom.coerceIn(TEXT_ZOOM_MIN, TEXT_ZOOM_MAX))
+                .put("elements", elementZoom.coerceIn(TEXT_ZOOM_MIN, TEXT_ZOOM_MAX))
+        )
+        prefs(context).edit().putString(KEY_SITE_ZOOM, root.toString()).apply()
+    }
+
+    fun clearSiteZoomOverride(context: Context, siteKey: String?) {
+        if (siteKey.isNullOrBlank()) return
+        val root = readSiteZoomJson(context)
+        root.remove(siteKey)
+        prefs(context).edit().putString(KEY_SITE_ZOOM, root.toString()).apply()
+    }
+
+    fun clearAllSiteZoomOverrides(context: Context) {
+        prefs(context).edit().remove(KEY_SITE_ZOOM).apply()
+    }
+
+    private fun readSiteZoomJson(context: Context): org.json.JSONObject {
+        val raw = prefs(context).getString(KEY_SITE_ZOOM, null)
+        if (raw.isNullOrBlank()) return org.json.JSONObject()
+        return try {
+            org.json.JSONObject(raw)
+        } catch (_: Throwable) {
+            org.json.JSONObject()
+        }
     }
 
     fun homepage(context: Context): String {
