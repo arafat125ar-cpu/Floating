@@ -357,7 +357,7 @@ class MainActivity : Activity() {
                 "Step 1–50% er moddhe jekono value hote pare. Text size onek niche (base 30% porjonto) " +
                     "ba onek upore (base 300% porjonto) neya jabe. Auto ON thakle window width onujayi zoom scale hoy (Auto OFF e fixed zoom); button-ta tap korlei ON/OFF sathe sathe apply hoy. " +
                     "Aa panel er mode button 4-ta mode cycle kore: T+W = webpage er text + onno element (button/image/layout) ek sathe, T = webpage er shudhu text, W = webpage er shudhu onno element (text same), UI = shudhu floating window / Notes er text. " +
-                    "Web mode gulote (T+W/T/W) floating window er top bar, toolbar ba onno UI scale hoy na. UI mode e padding/margin/button box scale hoy na, shudhu text boro/chhoto hoy. Aa label e T = web text, W = web element, UI = UI text alada dekhay. Mode switch korle kono value change hoy na.",
+                    "Web mode gulote (T+W/T/W) floating window er top bar, toolbar ba onno UI scale hoy na. UI mode e text, padding, margin ar button box ek sathe ek e factor e scale hoy, tai puro floating window ar Notes ekta unit hisebe controllable thake. Aa label e T = web text, W = web element, UI = UI scale alada dekhay. Mode switch korle kono value change hoy na.",
                 11f,
                 Palette.MUTED
             ).apply { setLineSpacing(0f, 1.15f) }
@@ -469,7 +469,7 @@ class MainActivity : Activity() {
             makeText(
                 "Floating window ON thakle shob tab er WebView load thake — tab switch korle destroy/reload hoy na. " +
                     "Beshi tab khula rakhle beshi RAM lagbe, tai darkar na hole tab bondho korun. " +
-                    "Aa panel theke web page ar floating UI er text size alada control korun; A− / A+ step default 5% kintu App Settings theke change kora jay. T+W / T / W mode shudhu webpage ke affect kore (floating window UI same thake), ar UI mode shudhu floating window + Notes er text ke affect kore. Mode switch e kono zoom value change hoy na. Auto ON/OFF window width onujayi web zoom recalculate kore. Notes er text UI zoom follow kore, padding/margin same thake. YouTube nijei resize er somoy pause kore dite pare; seta ekhono open issue — page reload korle thik hoy. " +
+                    "Aa panel theke web page ar floating UI er text size alada control korun; A− / A+ step default 5% kintu App Settings theke change kora jay. T+W / T / W mode shudhu webpage ke affect kore (floating window UI same thake), ar UI mode floating window + Notes er text, padding, margin ar button box ek sathe scale kore. Mode switch e kono zoom value change hoy na. Auto ON/OFF window width onujayi web zoom recalculate kore. YouTube nijei resize er somoy pause kore dite pare; seta ekhono open issue — page reload korle thik hoy. " +
                     "Browser toolbar er Full button diye tab/bar lukiye WebView ke puro floating window e fullscreen kora jay; tokhon upore sudhu close (laal), minimize (holud) ar Exit button thake. " +
                     "Mode switch e Browser / Notes / Translate icon-only (space bachate). Text er upor long-press korle select / Copy / Cut / Paste menu floating window er bhitore ashe. Notes list e tap korle preview khule, Edit button e tap korle editor; preview theke puro note Copy kora jay. " +
                     "Cache 80 MB er beshi hole auto-clear hoy, kintu cookie/login thake. Renderer crash hole tab auto-reload hoy.",

@@ -98,7 +98,7 @@ class TranslateController(
         }
     }
 
-    private fun dp(baseDp: Int): Int = service.dp(baseDp)
+    private fun dp(baseDp: Int): Int = OverlayScale.px(service, baseDp)
 
     private fun applyChromeMetrics() {
         rootView?.setPadding(dp(6), dp(6), dp(6), dp(6))

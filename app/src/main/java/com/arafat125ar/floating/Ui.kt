@@ -9,8 +9,8 @@ import android.widget.LinearLayout
 import android.widget.TextView
 
 /**
- * UI text-only scale for the floating window chrome and Notes. Layout padding, button boxes and
- * margins are intentionally NOT scaled; web-only modes leave this factor at 1.
+ * Synchronised UI scale for floating-window chrome and Notes: text size, padding, margins and
+ * button boxes all use the same factor. Web-only modes leave this factor at 1.
  */
 object OverlayScale {
     private const val MIN_FACTOR = 0.5f
@@ -28,8 +28,11 @@ object OverlayScale {
         factor = (zoomPercent / 100f).coerceIn(MIN_FACTOR, MAX_FACTOR)
     }
 
-    /** Fixed layout size (not affected by UI text zoom). */
-    fun px(context: Context, baseDp: Int): Int = context.dp(baseDp)
+    /** Layout size, scaled with the same factor as [sp] so UI resizing stays proportional. */
+    fun px(context: Context, baseDp: Int): Int =
+        (baseDp * context.resources.displayMetrics.density * factor + 0.5f)
+            .toInt()
+            .coerceAtLeast(1)
 
     fun sp(baseSp: Float): Float = (baseSp * factor).coerceAtLeast(4f)
 }

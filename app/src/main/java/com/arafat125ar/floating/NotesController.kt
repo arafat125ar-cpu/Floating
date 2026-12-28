@@ -89,10 +89,13 @@ class NotesController(
     private fun uiSp(base: Float): Float =
         (base * uiZoomPercent / 100f).coerceAtLeast(4f)
 
-    /** Only text is scaled by UI mode; paddings/buttons keep their normal size. */
-    private fun scaledPx(baseDp: Int): Int = service.dp(baseDp)
+    /** UI mode scales text and layout together; both use the same uiZoomPercent factor. */
+    private fun scaledPx(baseDp: Int): Int {
+        val density = service.resources.displayMetrics.density
+        return (baseDp * density * uiZoomPercent / 100f + 0.5f).toInt().coerceAtLeast(1)
+    }
 
-    private fun dp(baseDp: Int): Int = service.dp(baseDp)
+    private fun dp(baseDp: Int): Int = scaledPx(baseDp)
 
     fun destroy() {
         flushPending()
