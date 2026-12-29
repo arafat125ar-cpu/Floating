@@ -546,8 +546,45 @@ class BrowserController(
 
     fun clearCache() {
         try {
-            (activeWebView() ?: webViews.values.firstOrNull())?.clearCache(true)
-            CookieManager.getInstance().flush()
+            val views = webViews.values.toList()
+            for (wv in views) {
+                try {
+                    wv.clearCache(true)
+                } catch (t: Throwable) {
+                    CrashLogger.log(service, "BrowserController.clearCache.view", t)
+                }
+                try {
+                    // Also drop CacheStorage entries (service-worker/PWA caches) for the current
+                    // page; this does not touch cookies or localStorage logins.
+                    wv.evaluateJavascript(
+                        "(function(){try{if(window.caches&&caches.keys){caches.keys().then(function(ks){" +
+                            "for(var i=0;i<ks.length;i++){try{caches.delete(ks[i]);}catch(e){}}});}}catch(e){}})()",
+                        null
+                    )
+                } catch (_: Throwable) {
+                    // Ignore pages that reject JS evaluation.
+                }
+            }
+            if (views.isEmpty()) {
+                try {
+                    val wv = WebView(service)
+                    try {
+                        wv.clearCache(true)
+                    } finally {
+                        wv.destroy()
+                    }
+                } catch (t: Throwable) {
+                    CrashLogger.log(service, "BrowserController.clearCache.temp", t)
+                }
+            }
+            // WebView.clearCache clears the HTTP cache; also remove app cache/code-cache and
+            // Chromium cache files that may be left behind. Cookies and logins stay untouched.
+            FloatingController.clearCacheStorage(service)
+            try {
+                CookieManager.getInstance().flush()
+            } catch (_: Throwable) {
+                // Ignore.
+            }
             lastCacheCheckAt = SystemClock.elapsedRealtime()
             onToast("Cache clear hoyeche — login/cookie thik ache")
         } catch (t: Throwable) {
@@ -1507,7 +1544,13 @@ class BrowserController(
                 }
             }
             if (total > CACHE_LIMIT_BYTES) {
-                (activeWebView() ?: webViews.values.firstOrNull())?.clearCache(true)
+                for (wv in webViews.values.toList()) {
+                    try {
+                        wv.clearCache(true)
+                    } catch (_: Throwable) {
+                        // Ignore individual WebView failures.
+                    }
+                }
                 CookieManager.getInstance().flush()
             }
         } catch (t: Throwable) {

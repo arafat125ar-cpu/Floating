@@ -11,8 +11,9 @@ import org.json.JSONObject
  * The WebView's onPause/onResume (used when minimizing the floating window to the bubble) can make
  * YouTube's player reset the media element's playbackRate back to 1x even though YouTube's own
  * settings menu still shows the saved speed. This script keeps the desired rate applied on every
- * video/ratechange/resume event, and reports user-picked speed menu selections back to Kotlin so
- * each tab remembers its own speed independently from the app defaults.
+ * video/ratechange/resume event, syncs YouTube's player API so its settings UI matches, and reports
+ * user-picked speed menu selections back to Kotlin so each tab remembers its own speed
+ * independently from the app defaults.
  */
 object YoutubeSettings {
     private val ORIGINS = setOf(
@@ -30,19 +31,30 @@ object YoutubeSettings {
           api.defaults = { speed: 1, quality: 'auto', captions: 'default', autoplay: 'default' };
           api.tabSpeed = null;
           api.reportedTabSpeed = null;
+          api.applyingSpeed = false;
+          api.lastAppliedAt = 0;
+          api.lastPointerAt = 0;
           api.userSpeedUntil = 0;
+          api.gestureKey = '';
           api.lastRate = 0;
           api.pageKey = '';
           api.settingsKey = '';
           api.settingsToken = 0;
           api.settingsTimers = [];
           api.qualityDone = '';
-          api.captionDone = '';
-          api.autoplayDone = '';
+          api.settingsWindowUntil = 0;
+          api.lastSettingsKick = 0;
+          api.lastCaptionActionAt = 0;
+          api.lastAutoplayActionAt = 0;
           api.installed = false;
 
           api.validSpeed = function(v) {
             return typeof v === 'number' && isFinite(v) && v >= 0.25 && v <= 4;
+          };
+
+          api.cleanText = function(s) {
+            return String(s || '').replace(/[\u200B-\u200D\uFEFF]/g, '')
+              .replace(/\s+/g, ' ').trim();
           };
 
           api.desiredSpeed = function() {
@@ -97,25 +109,113 @@ object YoutubeSettings {
             try { return String(location.href || ''); } catch (e) { return ''; }
           };
 
+          api.pageIdentity = function() {
+            try {
+              return api.videoKey() + '|' + (location.href || '') + '|' +
+                (api.isAd() ? 'ad' : 'main');
+            } catch (e) { return ''; }
+          };
+
+          api.isUserGestureActive = function() {
+            return api.userSpeedUntil > 0 && Date.now() <= api.userSpeedUntil &&
+              api.pageIdentity() === api.gestureKey;
+          };
+
+          api.isElementVisible = function(el) {
+            if (!el) return false;
+            try {
+              if (el.hidden) return false;
+              var ah = el.getAttribute ? el.getAttribute('aria-hidden') : null;
+              if (ah === 'true') return false;
+              var cs = typeof getComputedStyle === 'function' ? getComputedStyle(el) : null;
+              if (cs && (cs.display === 'none' || cs.visibility === 'hidden' ||
+                  cs.opacity === '0')) return false;
+              if (el.getBoundingClientRect) {
+                var r = el.getBoundingClientRect();
+                if (r && r.width === 0 && r.height === 0) return false;
+                var vw = Number(window.innerWidth) || 0;
+                var vh = Number(window.innerHeight) || 0;
+                if (r && vw > 0 && vh > 0 &&
+                    (r.bottom <= 0 || r.right <= 0 || r.top >= vh || r.left >= vw)) {
+                  return false;
+                }
+              }
+              return true;
+            } catch (e) { return false; }
+          };
+
+          api.isSpeedUiOpen = function() {
+            var selectors = [
+              '.ytp-settings-menu', '.ytp-popup', 'ytm-bottom-sheet',
+              'ytm-bottom-sheet-renderer', 'bottom-sheet-container', 'tp-yt-paper-dialog',
+              'ytm-menu', '.ytm-menu', '[role="menu"]', '[role="dialog"]'
+            ];
+            for (var i = 0; i < selectors.length; i++) {
+              try {
+                var list = document.querySelectorAll(selectors[i]);
+                for (var j = 0; j < list.length; j++) {
+                  if (api.isElementVisible(list[j])) return true;
+                }
+              } catch (e) {}
+            }
+            return false;
+          };
+
           api.applySpeedTo = function(v) {
             if (!v || api.isAd()) return;
-            var now = Date.now();
-            if (api.userSpeedUntil > 0 && now <= api.userSpeedUntil) return;
+            if (api.isUserGestureActive()) return;
             var rate = api.desiredSpeed();
+            var changed = false;
             try {
               if (Math.abs((v.defaultPlaybackRate || 1) - rate) > 0.001) {
                 v.defaultPlaybackRate = rate;
-              }
-              if (Math.abs((v.playbackRate || 1) - rate) > 0.001) {
-                v.playbackRate = rate;
-                api.lastRate = rate;
+                changed = true;
               }
             } catch (e) {}
+            try {
+              if (Math.abs((v.playbackRate || 1) - rate) > 0.001) {
+                api.lastAppliedAt = Date.now();
+                api.applyingSpeed = true;
+                try {
+                  v.playbackRate = rate;
+                } finally {
+                  api.applyingSpeed = false;
+                }
+                api.lastRate = rate;
+                changed = true;
+              }
+            } catch (e) {
+              api.applyingSpeed = false;
+            }
+            try {
+              var p = api.player();
+              if (p && typeof p.setPlaybackRate === 'function' &&
+                  (!p.contains || p.contains(v))) {
+                var pr = null;
+                try {
+                  if (typeof p.getPlaybackRate === 'function') pr = Number(p.getPlaybackRate());
+                } catch (e) {}
+                if (!isFinite(pr) || Math.abs(pr - rate) > 0.001) {
+                  api.lastAppliedAt = Date.now();
+                  api.applyingSpeed = true;
+                  try {
+                    p.setPlaybackRate(rate);
+                  } finally {
+                    api.applyingSpeed = false;
+                  }
+                  changed = true;
+                }
+              }
+            } catch (e) {
+              api.applyingSpeed = false;
+            }
+            if (changed) api.lastRate = rate;
           };
 
           api.applySpeedAll = function() {
             if (!api.enabled) return;
             try {
+              api.hookPlayer();
               var all = document.querySelectorAll('video');
               for (var i = 0; i < all.length; i++) api.applySpeedTo(all[i]);
             } catch (e) {}
@@ -132,11 +232,59 @@ object YoutubeSettings {
             }
           };
 
+          api.captureSpeedAllowed = function() {
+            if (api.applyingSpeed || api.isAd()) return false;
+            if (api.isUserGestureActive()) return true;
+            return api.isSpeedUiOpen() && Date.now() - api.lastPointerAt < 1500 &&
+              Date.now() - api.lastAppliedAt > 400;
+          };
+
+          api.hookPlayer = function() {
+            var p = api.player();
+            if (!p || p.__floatingSpeedHooked) return;
+            try {
+              if (typeof p.setPlaybackRate !== 'function') return;
+              var orig = p.setPlaybackRate;
+              var wrapped = function(rate) {
+                var r = Number(rate);
+                var res;
+                if (!api.enabled) return orig.apply(this, arguments);
+                try {
+                  if (api.validSpeed(r) && api.captureSpeedAllowed() &&
+                      Math.abs(r - api.desiredSpeed()) > 0.001) {
+                    api.setTabSpeedFromUser(r);
+                  }
+                } catch (e) {}
+                res = orig.apply(this, arguments);
+                try {
+                  if (api.enabled && !api.applyingSpeed && !api.isUserGestureActive()) {
+                    var desired = api.desiredSpeed();
+                    var v = api.primaryVideo();
+                    if (v && Math.abs((v.playbackRate || 1) - desired) > 0.001) {
+                      api.applySpeedTo(v);
+                    }
+                    if (typeof p.getPlaybackRate === 'function') {
+                      var pr = Number(p.getPlaybackRate());
+                      if (isFinite(pr) && api.validSpeed(pr) &&
+                          Math.abs(pr - desired) > 0.001) {
+                        api.applySpeedTo(v);
+                      }
+                    }
+                  }
+                } catch (e) {}
+                return res;
+              };
+              p.setPlaybackRate = wrapped;
+              p.__floatingSpeedHooked = true;
+            } catch (e) {}
+          };
+
           api.setTabSpeedFromUser = function(rate) {
             rate = Number(rate);
             if (!api.validSpeed(rate)) return;
             api.tabSpeed = rate;
             api.userSpeedUntil = 0;
+            api.gestureKey = '';
             api.lastRate = rate;
             if (api.reportedTabSpeed !== rate) {
               api.reportedTabSpeed = rate;
@@ -146,72 +294,221 @@ object YoutubeSettings {
               } catch (e) {}
             }
             api.applySpeedAll();
+            api.speedBurst();
           };
 
           api.onRateChange = function(ev) {
+            if (!api.enabled) return;
             var v = ev && ev.target;
             if (!v || String(v.tagName || '').toUpperCase() !== 'VIDEO') return;
             var rate = Number(v.playbackRate);
             if (!api.validSpeed(rate)) return;
-            var now = Date.now();
-            if (api.userSpeedUntil > 0 && now <= api.userSpeedUntil) {
-              api.setTabSpeedFromUser(rate);
-              return;
-            }
-            var desired = api.desiredSpeed();
-            if (Math.abs(rate - desired) > 0.001) {
-              // YouTube/WebView reset the rate (minimize/restore, new pipeline, etc.).
-              api.applySpeedTo(v);
-              setTimeout(api.applySpeedAll, 60);
-              setTimeout(api.applySpeedAll, 450);
-            } else {
-              api.lastRate = rate;
-            }
+            try {
+              if (api.applyingSpeed) return;
+              var desired = api.desiredSpeed();
+              if (Math.abs(rate - desired) > 0.001 && api.captureSpeedAllowed()) {
+                api.setTabSpeedFromUser(rate);
+                return;
+              }
+              if (Math.abs(rate - desired) > 0.001) {
+                // YouTube/WebView reset the rate (minimize/restore, new pipeline, etc.).
+                api.applySpeedTo(v);
+                setTimeout(function() {
+                  try { api.applySpeedAll(); } catch (e) {}
+                }, 60);
+                setTimeout(function() {
+                  try { api.applySpeedAll(); } catch (e) {}
+                }, 450);
+              } else {
+                api.lastRate = rate;
+              }
+            } catch (e) {}
           };
 
           api.speedFromLabel = function(text) {
-            var t = String(text || '').replace(/\s+/g, ' ').trim().toLowerCase();
+            var t = api.cleanText(text).toLowerCase().replace(/[✓✔√•]/g, ' ');
+            t = api.cleanText(t);
             if (!t) return null;
-            var m = /^([0-9]+([.,][0-9]+)?)\s*[x×]\s*/.exec(t);
+            var m = /^([0-9]+([.,][0-9]+)?)\s*[x×]/.exec(t);
             if (m && m[0].length === t.length) {
               var v = parseFloat(m[1].replace(',', '.'));
               return api.validSpeed(v) ? v : null;
             }
-            if (t === 'normal' || t === 'স্বাভাবিক' || t === 'सामान्य' || t === 'साधारण') return 1;
+            if (t === 'normal' || t === 'normal.' || t === 'স্বাভাবিক' ||
+                t === 'সাধারণ' || t === 'सामान्य' || t === 'साधारण' ||
+                t === 'normaal' || t === '通常' || t === '正常' || t === '标准') {
+              return 1;
+            }
+            return null;
+          };
+
+          api.gestureCandidates = function(ev) {
+            var out = [];
+            function push(el) {
+              if (!el || el.nodeType !== 1) return;
+              if (out.indexOf(el) < 0) out.push(el);
+            }
+            try {
+              var path = ev && ev.composedPath ? ev.composedPath() : null;
+              if (path) {
+                for (var i = 0; i < path.length && i < 12; i++) push(path[i]);
+              }
+            } catch (e) {}
+            var cur = ev && ev.target;
+            for (var j = 0; cur && j < 7; j++) {
+              push(cur);
+              var next = null;
+              try { next = cur.parentElement; } catch (e) {}
+              if (!next && cur.getRootNode) {
+                try {
+                  var root = cur.getRootNode();
+                  if (root && root.host) next = root.host;
+                } catch (e) {}
+              }
+              cur = next;
+            }
+            return out;
+          };
+
+          api.gestureTexts = function(ev) {
+            var cands = api.gestureCandidates(ev);
+            var texts = [];
+            for (var i = 0; i < cands.length; i++) {
+              var el = cands[i];
+              var vals = [];
+              try { vals.push(el.textContent); } catch (e) {}
+              try { vals.push(el.getAttribute && el.getAttribute('aria-label')); } catch (e) {}
+              try { vals.push(el.getAttribute && el.getAttribute('title')); } catch (e) {}
+              try { vals.push(el.getAttribute && el.getAttribute('data-tooltip-text')); } catch (e) {}
+              for (var k = 0; k < vals.length; k++) {
+                var t = api.cleanText(vals[k]);
+                if (t && t.length <= 120 && texts.indexOf(t) < 0) texts.push(t);
+              }
+            }
+            texts.sort(function(a, b) { return a.length - b.length; });
+            return texts;
+          };
+
+          api.gestureLabel = function(ev) {
+            var texts = api.gestureTexts(ev);
+            return texts.length ? texts[0] : '';
+          };
+
+          api.parseGestureSpeed = function(ev) {
+            var texts = api.gestureTexts(ev);
+            for (var i = 0; i < texts.length; i++) {
+              var v = api.speedFromLabel(texts[i]);
+              if (v !== null) return v;
+            }
             return null;
           };
 
           api.isNonSpeedMenuLabel = function(text) {
-            var t = String(text || '').replace(/\s+/g, ' ').trim().toLowerCase();
-            if (!t) return true;
-            if (/^[0-9]+\s*p/.test(t)) return true;
-            var words = ['playback speed', 'speed', 'quality', 'resolution', 'subtitles',
-              'captions', 'autoplay', 'stable volume', 'annotations', 'ambient', 'loop',
-              'mute', 'volume', 'settings', 'watch later', 'share'];
+            var t = api.cleanText(text).toLowerCase();
+            if (!t) return false;
+            if (/^[0-9]+\s*p\b/.test(t)) return true;
+            var sm = /^([0-9]+([.,][0-9]+)?)\s*[x×]/.exec(t);
+            if (sm && sm[0].length === t.length) return false;
+            var words = [
+              'playback speed', 'speed', 'quality', 'resolution', 'subtitles',
+              'captions', 'autoplay', 'stable volume', 'annotations', 'ambient',
+              'loop', 'mute', 'volume', 'settings', 'watch later', 'share',
+              'গুণমান', 'রেজোলিউশন', 'সাবটাইটেল', 'ক্যাপশন', 'অটোপ্লে',
+              'ভলিউম', 'সেটিংস', 'गुणवत्ता', 'रेज़ोल्यूशन', 'उपशीर्षक',
+              'कैप्शन', 'ऑटोप्ले', 'सेटिंग'
+            ];
             for (var i = 0; i < words.length; i++) {
               if (t.indexOf(words[i]) >= 0) return true;
             }
             return false;
           };
 
-          api.onClick = function(ev) {
+          api.isMenuTarget = function(ev) {
             try {
+              var cands = api.gestureCandidates(ev);
+              for (var i = 0; i < cands.length && i < 12; i++) {
+                var el = cands[i];
+                var tag = String(el.tagName || '').toLowerCase();
+                var cls = '';
+                try {
+                  cls = typeof el.className === 'string'
+                    ? el.className
+                    : (el.getAttribute && el.getAttribute('class')) || '';
+                } catch (e) {}
+                var id = String(el.id || '').toLowerCase();
+                var role = '';
+                try {
+                  role = String(el.getAttribute ? el.getAttribute('role') : '').toLowerCase();
+                } catch (e) {}
+                if (role === 'menuitem' || role === 'menuitemradio' ||
+                    role === 'menuitemcheckbox' || role === 'option' ||
+                    role === 'listbox') return true;
+                if (tag === 'tp-yt-paper-item' || tag === 'tp-yt-paper-listbox' ||
+                    tag === 'tp-yt-paper-dialog' || tag === 'ytm-menu' ||
+                    tag === 'ytm-menu-item' || tag === 'ytm-list-item' ||
+                    tag === 'ytm-bottom-sheet' || tag === 'ytm-bottom-sheet-renderer' ||
+                    tag === 'yt-bottom-sheet' || tag === 'bottom-sheet-container') {
+                  return true;
+                }
+                var lc = String(cls || '').toLowerCase();
+                var all = tag + ' ' + id + ' ' + lc;
+                if (all.indexOf('menuitem') >= 0 || all.indexOf('menu-item') >= 0 ||
+                    all.indexOf('speed-item') >= 0 || all.indexOf('speed-menu') >= 0 ||
+                    all.indexOf('settings-menu') >= 0 || all.indexOf('bottom-sheet') >= 0 ||
+                    all.indexOf('action-sheet') >= 0 || all.indexOf('popup') >= 0 ||
+                    all.indexOf('dialog') >= 0 || all.indexOf('action-menu') >= 0) {
+                  return true;
+                }
+                if (id === 'menu' || id.indexOf('menu') >= 0 || id.indexOf('sheet') >= 0) {
+                  return true;
+                }
+                if (lc) {
+                  var tokens = lc.split(/\s+/);
+                  for (var j = 0; j < tokens.length; j++) {
+                    var tok = tokens[j];
+                    if (tok === 'menu' || tok.indexOf('menu') >= 0 ||
+                        tok.indexOf('sheet') >= 0) return true;
+                  }
+                }
+                if (el.id === 'movie_player' || tag === 'video') break;
+              }
+            } catch (e) {}
+            return false;
+          };
+
+          api.noteGesture = function(ev) {
+            try {
+              if (!api.enabled) return;
               var target = ev && ev.target;
-              if (!target || !target.closest) return;
-              var item = target.closest('.ytp-menuitem');
-              if (!item) return;
-              if (!item.closest('.ytp-settings-menu') && !item.closest('.ytp-popup')) return;
-              var text = item.textContent || '';
-              var parsed = api.speedFromLabel(text);
-              if (parsed !== null) {
-                api.setTabSpeedFromUser(parsed);
-                api.speedBurst();
+              if (!target) return;
+              api.lastPointerAt = Date.now();
+              var menu = api.isMenuTarget(ev);
+              if (ev.type === 'click') {
+                if (!menu) return;
+                var parsed = api.parseGestureSpeed(ev);
+                if (parsed !== null) {
+                  api.setTabSpeedFromUser(parsed);
+                  return;
+                }
+                var label = api.gestureLabel(ev);
+                if (api.isNonSpeedMenuLabel(label)) {
+                  api.userSpeedUntil = 0;
+                  api.gestureKey = '';
+                  return;
+                }
+                // Unknown/localized speed item: let the immediate rate change be captured.
+                api.gestureKey = api.pageIdentity();
+                api.userSpeedUntil = Date.now() + 1400;
                 return;
               }
-              if (api.isNonSpeedMenuLabel(text)) return;
-              // Unknown/localized label (for example "Normal" in another language): let the
-              // ratechange that follows this click become this tab's speed.
-              api.userSpeedUntil = Date.now() + 1200;
+              // pointerdown/touchstart/mousedown: arm only for likely menu items.
+              if (menu) {
+                var lab = api.gestureLabel(ev);
+                if (!api.isNonSpeedMenuLabel(lab)) {
+                  api.gestureKey = api.pageIdentity();
+                  api.userSpeedUntil = Date.now() + 1600;
+                }
+              }
             } catch (e) {}
           };
 
@@ -219,7 +516,8 @@ object YoutubeSettings {
             try {
               var k = ev && ev.key;
               if (k === '<' || k === '>' || (ev.shiftKey && (k === ',' || k === '.'))) {
-                api.userSpeedUntil = Date.now() + 1000;
+                api.gestureKey = api.pageIdentity();
+                api.userSpeedUntil = Date.now() + 1300;
               }
             } catch (e) {}
           };
@@ -279,92 +577,342 @@ object YoutubeSettings {
             }
           };
 
+          api.isInsideOpenMenu = function(el) {
+            try {
+              if (!el || !el.closest) return false;
+              return !!el.closest('.ytp-settings-menu, .ytp-popup, ytm-menu, ' +
+                'ytm-bottom-sheet, ytm-bottom-sheet-renderer, bottom-sheet-container, ' +
+                'tp-yt-paper-dialog, [role="menu"], [role="dialog"]');
+            } catch (e) { return false; }
+          };
+
+          api.captionButton = function() {
+            var selectors = [
+              '.ytp-subtitles-button',
+              'button.ytp-subtitles-button',
+              'button[data-tooltip-target-id="ytp-subtitles-button"]',
+              'ytm-closed-captioning-button button',
+              '.ytmClosedCaptioningButtonButton',
+              'ytm-closed-captioning-button',
+              'yt-closed-captions-toggle-button button',
+              'yt-closed-captions-toggle-button',
+              '[class*="ClosedCaptioning"] button',
+              '[class*="closed-captioning"] button'
+            ];
+            var first = null;
+            for (var i = 0; i < selectors.length; i++) {
+              try {
+                var el = document.querySelector(selectors[i]);
+                if (el) {
+                  if (!first) first = el;
+                  if (api.isElementVisible(el)) return el;
+                }
+              } catch (e) {}
+            }
+            if (first) return first;
+            try {
+              var all = document.querySelectorAll(
+                'button, [role="button"], ytm-closed-captioning-button, ' +
+                'yt-closed-captions-toggle-button'
+              );
+              for (var j = 0; j < all.length; j++) {
+                var b = all[j];
+                var label = api.cleanText(
+                  (b.getAttribute('aria-label') || '') + ' ' +
+                  (b.getAttribute('title') || '') + ' ' + (b.textContent || '')
+                ).toLowerCase();
+                if (!/(caption|subtitle|closed.?caption|\bcc\b|সাবটাইটেল|ক্যাপশন|उपशीर्षक|कैप्शन)/.test(label)) {
+                  continue;
+                }
+                if (api.isInsideOpenMenu(b)) continue;
+                return b;
+              }
+            } catch (e) {}
+            return null;
+          };
+
+          api.captionButtonOn = function(btn) {
+            if (!btn) return null;
+            try {
+              var nodes = [btn];
+              var inner = btn.querySelectorAll
+                ? btn.querySelectorAll('[aria-pressed],[aria-checked],[aria-selected]')
+                : null;
+              if (inner) {
+                for (var i = 0; i < inner.length && i < 4; i++) nodes.push(inner[i]);
+              }
+              var attrs = ['aria-pressed', 'aria-checked', 'aria-selected', 'data-value'];
+              for (var n = 0; n < nodes.length; n++) {
+                var el = nodes[n];
+                for (var a = 0; a < attrs.length; a++) {
+                  var v = el.getAttribute ? el.getAttribute(attrs[a]) : null;
+                  if (v === 'true') return true;
+                  if (v === 'false') return false;
+                }
+                if (el.classList &&
+                    (el.classList.contains('ytp-button-active') ||
+                     el.classList.contains('ytp-subtitles-button-active'))) {
+                  return true;
+                }
+              }
+            } catch (e) {}
+            return null;
+          };
+
+          api.validTrack = function(track) {
+            if (!track) return false;
+            if (typeof track === 'string') return track.length > 0;
+            return !!(track.languageCode || track.vss_id || track.vssId ||
+              track.name || track.languageName);
+          };
+
+          api.captionApiOn = function() {
+            var p = api.player();
+            if (!p || typeof p.getOption !== 'function') return null;
+            try {
+              var track = p.getOption('captions', 'track');
+              if (!track) return false;
+              if (typeof track === 'object') return api.validTrack(track);
+              if (typeof track === 'string') return track.length > 0;
+            } catch (e) {}
+            return null;
+          };
+
+          api.captionTextTrackOn = function() {
+            try {
+              var v = api.primaryVideo();
+              if (!v || !v.textTracks) return null;
+              var found = false;
+              for (var i = 0; i < v.textTracks.length; i++) {
+                var tr = v.textTracks[i];
+                if (!tr) continue;
+                found = true;
+                if (tr.mode === 'showing') return true;
+              }
+              return found ? false : null;
+            } catch (e) { return null; }
+          };
+
+          api.captionsOn = function() {
+            var apiOn = api.captionApiOn();
+            if (apiOn === true) return true;
+            var btn = api.captionButton();
+            var btnOn = btn ? api.captionButtonOn(btn) : null;
+            if (btnOn === true) return true;
+            var ttOn = api.captionTextTrackOn();
+            if (ttOn === true) return true;
+            if (apiOn === false || btnOn === false || ttOn === false) return false;
+            return null;
+          };
+
           api.applyCaptions = function() {
             var want = String(api.defaults.captions || 'default');
             if (want === 'default') return true;
-            var btn = null;
-            try { btn = document.querySelector('.ytp-subtitles-button'); } catch (e) {}
-            if (!btn) return false;
-            var on = false;
-            try {
-              var pressed = btn.getAttribute('aria-pressed');
-              if (pressed === 'true') on = true;
-              else if (pressed === 'false') on = false;
-              else if (btn.getAttribute('data-value') === 'true') on = true;
-              else if (btn.classList.contains('ytp-button-active') ||
-                btn.classList.contains('ytp-subtitles-button-active')) on = true;
-            } catch (e) {}
             var wantOn = want === 'on';
-            if (on !== wantOn) {
-              try { btn.click(); } catch (e) {}
+            var current = api.captionsOn();
+            if (current === wantOn) return true;
+            var now = Date.now();
+            if (now - api.lastCaptionActionAt < 1200) return false;
+            var p = api.player();
+            var btn = api.captionButton();
+            var acted = false;
+            if (wantOn) {
+              var bOn = btn ? api.captionButtonOn(btn) : null;
+              if (btn && bOn !== true) {
+                try { btn.click(); acted = true; } catch (e) {}
+              }
+              if (api.captionApiOn() !== true) {
+                if (p && typeof p.setOption === 'function') {
+                  try {
+                    if (typeof p.loadModule === 'function') p.loadModule('captions');
+                  } catch (e) {}
+                  try {
+                    var track = null;
+                    if (typeof p.getOption === 'function') {
+                      track = p.getOption('captions', 'track');
+                      if (!api.validTrack(track)) {
+                        track = null;
+                        var list = p.getOption('captions', 'tracklist');
+                        if (list && list.length) {
+                          for (var i = 0; i < list.length; i++) {
+                            if (api.validTrack(list[i])) {
+                              if (!track || list[i].is_default || list[i].isDefault) {
+                                track = list[i];
+                              }
+                              if (list[i].is_default || list[i].isDefault) break;
+                            }
+                          }
+                        }
+                      }
+                    }
+                    if (api.validTrack(track)) {
+                      p.setOption('captions', 'track', track);
+                      acted = true;
+                    }
+                  } catch (e) {}
+                }
+              }
+            } else {
+              var bOn2 = btn ? api.captionButtonOn(btn) : null;
+              if (btn && bOn2 !== false) {
+                try { btn.click(); acted = true; } catch (e) {}
+              }
+              if (p) {
+                try {
+                  if (typeof p.setOption === 'function') {
+                    p.setOption('captions', 'track', {});
+                    acted = true;
+                  }
+                } catch (e) {}
+                try {
+                  if (typeof p.unloadModule === 'function') p.unloadModule('captions');
+                } catch (e) {}
+              }
             }
-            return true;
+            if (acted) api.lastCaptionActionAt = Date.now();
+            return api.captionsOn() === wantOn;
           };
 
-          api.autoplayState = function(btn) {
+          api.autoplayButton = function() {
+            var selectors = [
+              '.ytp-autonav-toggle-button',
+              '.ytp-autonav-toggle',
+              'button[data-tooltip-target-id="ytp-autonav-toggle-button"]',
+              'button.ytm-autonav-toggle-button-container',
+              '.ytm-autonav-toggle-button-container',
+              '[class*="autonav-toggle"]'
+            ];
+            var first = null;
+            for (var i = 0; i < selectors.length; i++) {
+              try {
+                var el = document.querySelector(selectors[i]);
+                if (el) {
+                  if (!first) first = el;
+                  if (api.isElementVisible(el)) return el;
+                }
+                var list = document.querySelectorAll(selectors[i]);
+                for (var k = 0; k < list.length; k++) {
+                  var item = list[k];
+                  if (!item) continue;
+                  if (!first) first = item;
+                  if (api.isElementVisible(item)) return item;
+                }
+              } catch (e) {}
+            }
+            return first;
+          };
+
+          api.autoplayButtonOn = function(btn) {
+            if (!btn) return null;
             try {
-              var checked = btn.getAttribute('aria-checked');
-              if (checked === 'true') return true;
-              if (checked === 'false') return false;
-              var val = btn.getAttribute('data-value');
-              if (val === 'true') return true;
-              if (val === 'false') return false;
-              if (btn.classList.contains('ytp-autonav-toggle-button-checked')) return true;
-              if (btn.querySelector &&
-                btn.querySelector('.ytp-autonav-toggle-button-checked')) return true;
+              var attrs = ['aria-checked', 'aria-pressed', 'aria-selected', 'data-value'];
+              var nodes = [btn];
+              try {
+                var inner = btn.querySelectorAll
+                  ? btn.querySelectorAll('[aria-checked],[aria-pressed],[aria-selected]')
+                  : null;
+                if (inner) {
+                  for (var i = 0; i < inner.length && i < 4; i++) nodes.push(inner[i]);
+                }
+              } catch (e) {}
+              for (var n = 0; n < nodes.length; n++) {
+                var el = nodes[n];
+                for (var a = 0; a < attrs.length; a++) {
+                  var v = el.getAttribute ? el.getAttribute(attrs[a]) : null;
+                  if (v === 'true') return true;
+                  if (v === 'false') return false;
+                }
+                if (el.classList &&
+                    el.classList.contains('ytp-autonav-toggle-button-checked')) return true;
+              }
+              if (btn.querySelector) {
+                var inner2 = btn.querySelector(
+                  '.ytp-autonav-toggle-button-checked,[aria-checked="true"],[aria-pressed="true"]'
+                );
+                if (inner2) return true;
+                var off = btn.querySelector(
+                  '[aria-checked="false"],[aria-pressed="false"]'
+                );
+                if (off) return false;
+              }
             } catch (e) {}
             return null;
+          };
+
+          api.autoplayApiOn = function() {
+            var p = api.player();
+            if (!p) return null;
+            try {
+              if (typeof p.getAutonav === 'function') {
+                var v = p.getAutonav();
+                if (typeof v === 'boolean') return v;
+              }
+              if (typeof p.getAutonavState === 'function') {
+                var s = Number(p.getAutonavState());
+                if (s === 1) return false;
+                if (s === 2) return true;
+              }
+            } catch (e) {}
+            return null;
+          };
+
+          api.autoplayOn = function() {
+            var btn = api.autoplayButton();
+            var b = btn ? api.autoplayButtonOn(btn) : null;
+            if (b !== null) return b;
+            return api.autoplayApiOn();
           };
 
           api.applyAutoplay = function() {
             var want = String(api.defaults.autoplay || 'default');
             if (want === 'default') return true;
             var wantOn = want === 'on';
-            var btn = null;
-            try { btn = document.querySelector('.ytp-autonav-toggle-button'); } catch (e) {}
-            if (btn) {
-              var on = api.autoplayState(btn);
-              if (on === null) {
-                var p = api.player();
-                if (p && typeof p.setAutoplay === 'function') {
-                  try { p.setAutoplay(wantOn); return true; } catch (e) {}
+            var current = api.autoplayOn();
+            if (current === wantOn) return true;
+            var now = Date.now();
+            if (now - api.lastAutoplayActionAt < 1200) return false;
+            var p = api.player();
+            var btn = api.autoplayButton();
+            var acted = false;
+            var bOn = btn ? api.autoplayButtonOn(btn) : null;
+            if (btn && bOn !== wantOn) {
+              try { btn.click(); acted = true; } catch (e) {}
+            }
+            if (api.autoplayOn() !== wantOn) {
+              try {
+                if (p && typeof p.setAutonav === 'function') {
+                  p.setAutonav(wantOn);
+                  acted = true;
+                } else if (p && typeof p.setAutonavState === 'function') {
+                  p.setAutonavState(wantOn ? 2 : 1);
+                  acted = true;
+                } else if (p && typeof p.setAutoplay === 'function') {
+                  p.setAutoplay(wantOn);
+                  acted = true;
                 }
-                return false;
-              }
-              if (on !== wantOn) {
-                try { btn.click(); } catch (e) {}
-              }
-              return true;
+              } catch (e) {}
             }
-            var p2 = api.player();
-            if (p2 && typeof p2.setAutoplay === 'function') {
-              try { p2.setAutoplay(wantOn); return true; } catch (e) {}
-            }
-            return false;
+            if (acted) api.lastAutoplayActionAt = Date.now();
+            return api.autoplayOn() === wantOn;
           };
 
           api.applyPlayerSettingsOnce = function(tok) {
             if (tok !== api.settingsToken) return;
             if (!api.enabled || api.isAd()) return;
+            api.hookPlayer();
             var key = api.videoKey() + '|' + (location.href || '');
             if (key !== api.settingsKey) {
               api.settingsKey = key;
               api.qualityDone = '';
-              api.captionDone = '';
-              api.autoplayDone = '';
             }
             var qKey = key + '|' + api.defaults.quality;
             if (api.qualityDone !== qKey) {
               if (api.applyQuality()) api.qualityDone = qKey;
             }
-            var cKey = key + '|' + api.defaults.captions;
-            if (api.captionDone !== cKey) {
-              if (api.applyCaptions()) api.captionDone = cKey;
-            }
-            var aKey = key + '|' + api.defaults.autoplay;
-            if (api.autoplayDone !== aKey) {
-              if (api.applyAutoplay()) api.autoplayDone = aKey;
-            }
+            // Keep checking captions/autoplay during the first seconds: YouTube re-initialises
+            // its toggles about a second after navigation and can undo a single early change.
+            api.applyCaptions();
+            api.applyAutoplay();
           };
 
           api.scheduleSettings = function(delays) {
@@ -373,7 +921,7 @@ object YoutubeSettings {
             }
             api.settingsTimers = [];
             var token = ++api.settingsToken;
-            if (!delays) delays = [250, 800, 1800, 3500, 5500];
+            if (!delays) delays = [200, 700, 1500, 2800, 4500, 6500, 8500];
             for (var j = 0; j < delays.length; j++) {
               (function(d, tok) {
                 var id = setTimeout(function() {
@@ -387,14 +935,12 @@ object YoutubeSettings {
 
           api.onPageMaybeChanged = function() {
             if (!api.enabled) return;
-            var key = api.videoKey() + '|' + (location.href || '') + '|' +
-              (api.isAd() ? 'ad' : 'main');
+            var key = api.pageIdentity();
             if (key === api.pageKey) return;
             api.pageKey = key;
             api.settingsKey = '';
             api.qualityDone = '';
-            api.captionDone = '';
-            api.autoplayDone = '';
+            api.settingsWindowUntil = Date.now() + 12000;
             api.applySpeedAll();
             api.speedBurst();
             api.scheduleSettings();
@@ -402,25 +948,27 @@ object YoutubeSettings {
 
           api.applyAll = function(force) {
             if (!api.enabled) return;
+            api.hookPlayer();
             api.applySpeedAll();
             api.speedBurst();
             if (force) {
               api.qualityDone = '';
-              api.captionDone = '';
-              api.autoplayDone = '';
+              api.lastCaptionActionAt = 0;
+              api.lastAutoplayActionAt = 0;
             }
             api.settingsKey = '';
-            api.pageKey = '';
-            api.scheduleSettings(force ? [150, 600, 1500, 3000, 5000] : null);
+            api.pageKey = api.pageIdentity();
+            api.settingsWindowUntil = Date.now() + 12000;
+            api.scheduleSettings(force ? [150, 600, 1400, 2600, 4200, 6200, 8500] : null);
             api.applyPlayerSettingsOnce(api.settingsToken);
           };
 
-          api.configure = function(cfg) {
-            if (!cfg) return;
+          api.applyConfig = function(cfg) {
+            if (!cfg) return false;
             if (cfg.enabled === false) {
               api.enabled = false;
               api.settingsToken++;
-              return;
+              return false;
             }
             api.enabled = true;
             var ns = Number(cfg.speed);
@@ -430,36 +978,75 @@ object YoutubeSettings {
               captions: String(cfg.captions || 'default'),
               autoplay: String(cfg.autoplay || 'default')
             };
+            // A null tabSpeed from a stale Kotlin snapshot must not erase a speed the user just
+            // picked in this document (the bridge post may still be in flight). New documents
+            // start with tabSpeed = null anyway, so preserving an existing choice is safe.
             if (typeof cfg.tabSpeed === 'number' && api.validSpeed(cfg.tabSpeed)) {
               api.tabSpeed = cfg.tabSpeed;
               api.reportedTabSpeed = cfg.tabSpeed;
-            } else {
-              api.tabSpeed = null;
-              api.reportedTabSpeed = null;
             }
             api.configured = true;
+            return true;
+          };
+
+          api.configure = function(cfg) {
+            if (!api.applyConfig(cfg)) return;
             api.applyAll(true);
           };
 
-          api.reapply = function() {
+          api.reapply = function(cfg) {
+            if (cfg) api.applyConfig(cfg);
             if (!api.enabled) return;
+            api.hookPlayer();
             api.onPageMaybeChanged();
             api.applySpeedAll();
             api.speedBurst();
-            api.scheduleSettings([150, 700, 1800, 3500]);
+            api.settingsWindowUntil = Math.max(api.settingsWindowUntil || 0, Date.now() + 6000);
+            api.scheduleSettings([150, 700, 1600, 3000]);
             api.applyPlayerSettingsOnce(api.settingsToken);
+          };
+
+          api.onPlayerUpdated = function() {
+            try {
+              if (!api.enabled) return;
+              var now = Date.now();
+              if (now > api.settingsWindowUntil) return;
+              if (now - api.lastSettingsKick < 300) return;
+              api.lastSettingsKick = now;
+              api.applyPlayerSettingsOnce(api.settingsToken);
+            } catch (e) {}
           };
 
           api.poll = function() {
             try {
               if (!api.enabled) return;
+              api.hookPlayer();
               api.onPageMaybeChanged();
-              var v = api.primaryVideo();
-              if (v) {
+              var now = Date.now();
+              if (api.userSpeedUntil > 0 && now > api.userSpeedUntil) {
+                api.userSpeedUntil = 0;
+                api.gestureKey = '';
+              }
+              if (!api.isUserGestureActive()) {
                 var desired = api.desiredSpeed();
-                if (Math.abs((v.playbackRate || 1) - desired) > 0.001) {
+                var p = api.player();
+                var v = api.primaryVideo();
+                if (v && Math.abs((v.playbackRate || 1) - desired) > 0.001) {
                   api.applySpeedTo(v);
                 }
+                if (p && typeof p.getPlaybackRate === 'function') {
+                  var pr = null;
+                  try { pr = Number(p.getPlaybackRate()); } catch (e) {}
+                  if (isFinite(pr) && api.validSpeed(pr) &&
+                      Math.abs(pr - desired) > 0.001) {
+                    api.applySpeedTo(v);
+                  }
+                }
+              }
+              if (now <= api.settingsWindowUntil &&
+                  now - api.lastSettingsKick >= 1200) {
+                api.lastSettingsKick = now;
+                api.applyPlayerSettingsOnce(api.settingsToken);
               }
             } catch (e) {}
           };
@@ -468,8 +1055,13 @@ object YoutubeSettings {
             if (api.installed) return;
             api.installed = true;
             try { document.addEventListener('ratechange', api.onRateChange, true); } catch (e) {}
-            try { document.addEventListener('click', api.onClick, true); } catch (e) {}
+            try { document.addEventListener('click', api.noteGesture, true); } catch (e) {}
+            try { document.addEventListener('pointerdown', api.noteGesture, true); } catch (e) {}
+            try { document.addEventListener('touchstart', api.noteGesture, true); } catch (e) {}
+            try { document.addEventListener('mousedown', api.noteGesture, true); } catch (e) {}
             try { window.addEventListener('keydown', api.onKeyDown, true); } catch (e) {}
+            try { document.addEventListener('yt-player-updated', api.onPlayerUpdated, true); } catch (e) {}
+            try { window.addEventListener('yt-player-updated', api.onPlayerUpdated, true); } catch (e) {}
             var mediaEvents = ['loadedmetadata', 'durationchange', 'play', 'playing',
               'canplay', 'loadeddata', 'emptied', 'seeking', 'seeked'];
             for (var i = 0; i < mediaEvents.length; i++) {
@@ -480,6 +1072,7 @@ object YoutubeSettings {
                     if (!v || String(v.tagName || '').toUpperCase() !== 'VIDEO') return;
                     api.applySpeedTo(v);
                     api.onPageMaybeChanged();
+                    api.onPlayerUpdated();
                   }, true);
                 } catch (e) {}
               })(mediaEvents[i]);
@@ -490,13 +1083,20 @@ object YoutubeSettings {
               }, true);
             } catch (e) {}
             try {
-              window.addEventListener('focus', function() { api.applySpeedAll(); }, true);
+              window.addEventListener('focus', function() {
+                api.applySpeedAll();
+              }, true);
             } catch (e) {}
             try {
               window.addEventListener('pageshow', function() { api.reapply(); }, true);
             } catch (e) {}
             try {
               window.addEventListener('yt-navigate-finish', function() {
+                api.onPageMaybeChanged();
+              }, true);
+            } catch (e) {}
+            try {
+              document.addEventListener('yt-navigate-finish', function() {
                 api.onPageMaybeChanged();
               }, true);
             } catch (e) {}
@@ -580,7 +1180,7 @@ object YoutubeSettings {
         try {
             val json = configJson(defaults, tabSpeed)
             val fast = "(function(){try{var a=window.__floatingYoutubeSettings;" +
-                "if(!a)return 0;a.reapply();return 1;}catch(e){return 0;}})()"
+                "if(!a)return 0;a.reapply($json);return 1;}catch(e){return 0;}})()"
             wv.evaluateJavascript(fast) { result ->
                 if (result?.toDoubleOrNull() != 1.0) injectAndConfigure(wv, json)
             }

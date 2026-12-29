@@ -6,7 +6,9 @@ import android.content.Intent
 import android.os.Build
 import android.provider.Settings
 import android.service.quicksettings.TileService
+import android.webkit.CookieManager
 import android.webkit.WebView
+import java.io.File
 
 object FloatingController {
     const val ACTION_START = "com.arafat125ar.floating.action.START"
@@ -99,22 +101,74 @@ object FloatingController {
 
     fun requestClearCache(context: Context) {
         val app = context.applicationContext
-        if (isOn(app)) {
+        if (isOn(app) && FloatingService.isProcessRunning) {
             try {
                 app.startService(
                     Intent(app, FloatingService::class.java).setAction(ACTION_CLEAR_CACHE)
                 )
+                return
             } catch (t: Throwable) {
                 CrashLogger.log(app, "FloatingController.requestClearCache", t)
             }
-            return
         }
+        clearStandaloneCache(app)
+    }
+
+    /** Clears HTTP/disk/GPU/code caches without touching cookies, logins or localStorage. */
+    fun clearCacheStorage(context: Context) {
+        val app = context.applicationContext
+        val dirs = ArrayList<File>()
+        try { app.cacheDir?.let { dirs.add(it) } } catch (_: Throwable) {}
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                app.codeCacheDir?.let { dirs.add(it) }
+            }
+        } catch (_: Throwable) {}
+        try {
+            val dataDir = app.applicationInfo?.dataDir
+            if (!dataDir.isNullOrBlank()) {
+                val webViewDir = File(dataDir, "app_webview")
+                val defaultDir = File(webViewDir, "Default")
+                val cacheNames = listOf(
+                    "Cache", "Code Cache", "GPUCache", "DawnCache",
+                    "DawnGraphiteCache", "DawnWebGPUCache", "HTTP Cache"
+                )
+                for (base in listOf(webViewDir, defaultDir)) {
+                    for (name in cacheNames) {
+                        val dir = File(base, name)
+                        if (dir.exists()) dirs.add(dir)
+                    }
+                }
+                val swDir = File(defaultDir, "Service Worker")
+                for (name in listOf("CacheStorage", "ScriptCache")) {
+                    val dir = File(swDir, name)
+                    if (dir.exists()) dirs.add(dir)
+                }
+            }
+        } catch (_: Throwable) {}
+        for (dir in dirs) {
+            try {
+                if (!dir.exists()) continue
+                dir.listFiles()?.forEach { child ->
+                    try { child.deleteRecursively() } catch (_: Throwable) {}
+                }
+            } catch (_: Throwable) {}
+        }
+    }
+
+    fun clearStandaloneCache(context: Context) {
+        val app = context.applicationContext
         try {
             val wv = WebView(app)
-            wv.clearCache(true)
-            wv.destroy()
+            try {
+                wv.clearCache(true)
+            } finally {
+                wv.destroy()
+            }
         } catch (t: Throwable) {
-            CrashLogger.log(app, "FloatingController.clearCache", t)
+            CrashLogger.log(app, "FloatingController.clearStandaloneCache", t)
         }
+        clearCacheStorage(app)
+        try { CookieManager.getInstance().flush() } catch (_: Throwable) {}
     }
 }

@@ -11,7 +11,8 @@ A lightweight personal floating browser for Android, built in native Kotlin with
 - **Build 17:** four independent Aa modes — **T+W** (web text + elements), **T** (web text), **W** (web elements), **UI** (floating-window + Notes UI).
 - **Build 18:** UI mode now resizes text, padding, margins and button boxes together from one synchronised factor, so the floating window and Notes scale as one controllable unit. Web modes still never resize the floating UI.
 - **Build 19 (YouTube resize fix):** YouTube pauses a playing video when its viewport turns landscape, so on `youtube.com` and its subdomains the WebView is capped to at most 0.95x its height in width and centred; the rest of the window width stays empty. No reload, no JS, no crop. All other sites still fill the full width.
-- **Build 44 (YouTube settings + speed fix):** New **YouTube.com default video settings** card in the main app (default speed, quality/resolution, captions and autoplay). Defaults apply on every YouTube.com visit. A speed chosen from the YouTube player is remembered per tab and overrides only the app default speed for that tab, across every next video in the tab; minimizing to the bubble and reopening now restores the chosen playback speed instead of falling back to 1x. Other YouTube settings stay handled by YouTube itself.
+- **Build 44 (YouTube settings + speed fix):** New **YouTube.com default video settings** card in the main app (default speed, quality/resolution, captions and autoplay). Defaults apply on every YouTube.com visit. A speed chosen from the YouTube player is remembered per tab and overrides only the app default speed for that tab, across every next video in the tab; minimizing to the bubble and reopening now restores the chosen playback speed instead of falling back to 1x.
+- **Build 45 (YouTube settings + cache fixes):** Default speed is now also pushed through YouTube's player API so the player settings menu reflects it; speed changes picked from desktop or mobile YouTube settings are captured reliably per tab and override the app default for that tab; captions and autoplay defaults now support mobile and desktop YouTube controls plus player-API fallbacks and are re-checked after YouTube re-initialises the player. **Clear cache** now clears every open tab's WebView cache, CacheStorage/service-worker caches, and app/Chromium disk caches while keeping cookies/logins intact.
 
 ## Download / install
 
@@ -82,8 +83,8 @@ CI only proves that the Gradle build succeeded. It does not install or test the 
 - **Bookmarks & homepage:** add/delete bookmarks, set a bookmark as homepage, or enter an optional custom homepage URL (blank = Floating Home).
 - **Translate languages:** source (Auto + languages) and target language selectors; changing them refreshes the Translate tab.
 - **Appearance:** Dark / Light / System, plus **Text size step** (A− / A+ step, 1–50%, default 5%).
-- **YouTube.com default video settings:** default playback speed (0.25x–2x, default 1x), quality/resolution (Auto or 144p–2160p; unavailable qualities fall back to the best available below the chosen level), captions (Default / Off / On) and autoplay (Default / Off / On). Applied to every YouTube.com visit. Per-tab speed picked inside the YouTube player is remembered for that tab (all next videos in the tab) and overrides only the app default speed without changing the saved app default; a tab without its own speed uses the app default.
-- **Clear cache (login thakbe):** clears WebView cache while keeping cookies/logins.
+- **YouTube.com default video settings:** default playback speed (0.25x–2x, default 1x), quality/resolution (Auto or 144p–2160p; unavailable qualities fall back to the best available below the chosen level), captions (Default / Off / On) and autoplay (Default / Off / On). Applied to every YouTube.com visit and reflected in YouTube's player settings/controls where available (desktop and mobile). Per-tab speed picked inside the YouTube player is remembered for that tab (all next videos in the tab) and overrides only the app default speed without changing the saved app default; a tab without its own speed uses the app default.
+- **Clear cache (login thakbe):** clears every tab's WebView cache plus Chromium/app disk caches and CacheStorage while keeping cookies/logins.
 
 ### Media pause
 Media is paused (JS pauses `<video>/<audio>`, then `WebView.onPause()` + `pauseTimers()`) when:
@@ -97,7 +98,7 @@ It resumes when returning to Browser/Translate in the visible window with the sc
 - All open tabs keep a WebView while floating window is ON (as requested). More open tabs means more RAM use, so close unneeded tabs to free memory.
 - A WebView renderer reclaimed/crashed is handled with `onRenderProcessGone`: the affected tab is recreated and reloaded automatically; crash log records a short note without a fake stack trace.
 - On `onTrimMemory` / `onLowMemory`, WebView RAM cache is cleared (`clearCache(false)`).
-- Disk cache is checked and cleared if WebView data exceeds 80 MB; **Clear cache (login thakbe)** clears WebView cache without clearing cookies, so logins stay.
+- Disk cache is checked and cleared if WebView data exceeds 80 MB; **Clear cache (login thakbe)** clears all open WebView caches, CacheStorage/service-worker caches and Chromium cache files without clearing cookies/localStorage logins, so logins stay.
 - **Real limits:** Chromium's WebView renderer memory is managed by the OS/Chromium, not by this app. A long video page can still grow its renderer heap over time; the app can cap tab count, trim cache, handle renderer crashes, and let Chromium reclaim memory, but Android does not let an app set a hard memory ceiling on a WebView renderer. Closing tabs or turning the floating window OFF/ON is the reliable reset.
 
 ## Signing (as requested)

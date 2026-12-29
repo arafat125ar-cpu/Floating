@@ -183,7 +183,9 @@ class FloatingService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             FloatingController.ACTION_CLEAR_CACHE -> {
-                browser?.clearCache()
+                val controller = browser
+                if (controller != null) controller.clearCache()
+                else FloatingController.clearStandaloneCache(this)
             }
             FloatingController.ACTION_REFRESH -> {
                 refreshFromSettings()
