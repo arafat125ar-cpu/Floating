@@ -200,15 +200,17 @@ object SettingsStore {
     }
 
     /**
-     * Viewport config used by the browser for a host. Only bookmarked sites (or sites with an
-     * explicitly saved config) are tuned; YouTube stays on its fixed fullscreen-safe behavior.
+     * Viewport config used by the browser for a host. Every non-YouTube site gets the default
+     * 420/450 floor automatically. A saved per-site override is only honoured while that site is
+     * currently bookmarked, because the Per-site tuning controls are bookmark-backed.
      */
     fun browserSiteViewport(context: Context, siteKey: String): SiteViewportConfig? {
         if (siteKey.isBlank() || siteKey == "youtube.com") return null
-        val stored = readSiteViewports(context)[siteKey]
-        if (stored != null) return if (stored.enabled) stored else null
-        if (!bookmarkedSiteKeys(context).contains(siteKey)) return null
-        val config = defaultSiteViewport(siteKey) ?: return null
+        if (bookmarkedSiteKeys(context).contains(siteKey)) {
+            val stored = readSiteViewports(context)[siteKey]
+            if (stored != null) return if (stored.enabled) stored else null
+        }
+        val config = defaultSiteViewport(siteKey) ?: SiteViewportConfig(true, 420, 450)
         return if (config.enabled) config else null
     }
 

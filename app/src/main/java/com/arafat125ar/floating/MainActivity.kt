@@ -394,7 +394,8 @@ class MainActivity : Activity() {
         siteCard.addView(
             makeText(
                 "Browser & bookmarks section er bookmark kora site gulo ekhane automatically ashe. " +
-                    "Choto window e page-ke boro CSS viewport dekhano hoy, tarpor scale kore window e fit kora hoy. " +
+                    "Bookmark kora na thakleo shob site default 420 / 450 viewport floor e chole; " +
+                    "bookmarked site er jonno ei card theke ON/OFF, Floor ar Hold control kora jay. " +
                     "Floor = je height theke scale shuru, Hold = scale chere deyar height. Default 420 / 450. " +
                     "YouTube fullscreen-safe fixed 420 / 450 rakha hoyeche.",
                 12f,

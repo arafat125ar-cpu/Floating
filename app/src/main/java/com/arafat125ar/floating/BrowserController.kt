@@ -588,8 +588,8 @@ class BrowserController(
 
     /**
      * The site's configured CSS viewport floor, if any. YouTube keeps its own hard-coded 420/450
-     * behavior so its existing resize/pause handling is untouched; other bookmarked sites use
-     * their persisted per-site values (default 420/450, enabled).
+     * behavior so its existing resize/pause handling is untouched; every other site gets the
+     * default 420/450 floor, and bookmarked sites can override it from Per-site tuning.
      */
     private fun siteViewportConfig(url: String?): SettingsStore.SiteViewportConfig? {
         val key = SettingsStore.siteKeyForUrl(url) ?: return null
