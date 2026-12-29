@@ -43,7 +43,8 @@ class BrowserController(
     private val onTabsChanged: () -> Unit,
     private val onToast: (String) -> Unit,
     private val onStatusChanged: (tabId: Long, loading: Boolean, error: String?) -> Unit,
-    private val onSiteChanged: () -> Unit = {}
+    private val onSiteChanged: () -> Unit = {},
+    private val onNativeFullscreenChanged: () -> Unit = {}
 ) {
     data class Tab(
         val id: Long,
@@ -1275,6 +1276,7 @@ class BrowserController(
                 fullscreenExit.visibility = View.VISIBLE
                 // Video fullscreen uses scale 1; the cap is re-applied after teardown.
                 applyContentWidth(wv, wv.url)
+                onNativeFullscreenChanged()
             }
 
             override fun onHideCustomView() {
@@ -1423,6 +1425,7 @@ class BrowserController(
         }
         fullscreenContainer.visibility = View.GONE
         fullscreenExit.visibility = View.GONE
+        onNativeFullscreenChanged()
         // Coming back from video fullscreen changes the visible area; re-check the YouTube cap.
         webContainer.post { refreshContentWidth() }
     }

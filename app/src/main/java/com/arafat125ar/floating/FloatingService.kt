@@ -116,6 +116,8 @@ class FloatingService : Service() {
     private var overlayCard: LinearLayout? = null
     private var dragHandleView: TextView? = null
     private var resizeHandleView: TextView? = null
+    private var fullscreenDragHandle: TextView? = null
+    private var fullscreenResizeHandle: TextView? = null
     private var resizeModeButton: TextView? = null
     private var statusBoxView: LinearLayout? = null
     private var lastStatusTabId = -1L
@@ -932,6 +934,15 @@ class FloatingService : Service() {
                 drag.layoutParams = lp
             }
         }
+        fullscreenDragHandle?.let { drag ->
+            drag.textSize = ss(15f)
+            (drag.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+                lp.width = sx(24)
+                lp.height = sx(if (compactMode) 30 else 34)
+                lp.leftMargin = sx(2)
+                drag.layoutParams = lp
+            }
+        }
         modeSwitchRow?.let { row ->
             (row.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
                 lp.width = 0
@@ -1039,6 +1050,17 @@ class FloatingService : Service() {
         }
 
         resizeHandleView?.let { resize ->
+            resize.textSize = ss(14f)
+            val p = sx(3)
+            resize.setPadding(p, p, p, p)
+            (resize.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+                val size = sx(28)
+                lp.width = size
+                lp.height = size
+                resize.layoutParams = lp
+            }
+        }
+        fullscreenResizeHandle?.let { resize ->
             resize.textSize = ss(14f)
             val p = sx(3)
             resize.setPadding(p, p, p, p)
@@ -1228,6 +1250,8 @@ class FloatingService : Service() {
         overlayCard?.background = roundedBg(Palette.OVERLAY, 16f, Palette.STROKE, 1f)
         dragHandleView?.setTextColor(Palette.MUTED)
         resizeHandleView?.setTextColor(Palette.MUTED)
+        fullscreenDragHandle?.setTextColor(Palette.MUTED)
+        fullscreenResizeHandle?.setTextColor(Palette.MUTED)
         for (button in topBarButtons) {
             button.setTextColor(Palette.MUTED)
             button.background = roundedBg(Palette.OVERLAY_CHIP, 8f)
@@ -1712,6 +1736,35 @@ class FloatingService : Service() {
         // Hold the video exit button to move it within the fullscreen layer.
         attachMoveWithinWindow(exit, full)
 
+        // Window move/resize controls stay available above both fullscreen layers. Their
+        // positions are pinned to the window corners (not draggable) and match normal mode.
+        val fsDrag = makeText("⠿", 15f, Palette.MUTED, bold = true).apply {
+            gravity = Gravity.CENTER
+            contentDescription = "Move window"
+            visibility = View.GONE
+        }
+        fullscreenDragHandle = fsDrag
+        root.addView(
+            fsDrag,
+            FrameLayout.LayoutParams(dp(24), dp(34), Gravity.TOP or Gravity.START).apply {
+                leftMargin = dp(2)
+            }
+        )
+        attachDrag(fsDrag)
+
+        val fsResize = makeText("◢", 14f, Palette.MUTED, bold = true).apply {
+            gravity = Gravity.BOTTOM or Gravity.END
+            setPadding(dp(3), dp(3), dp(3), dp(3))
+            contentDescription = "Resize window"
+            visibility = View.GONE
+        }
+        fullscreenResizeHandle = fsResize
+        root.addView(
+            fsResize,
+            FrameLayout.LayoutParams(dp(28), dp(28), Gravity.BOTTOM or Gravity.END)
+        )
+        attachResize(fsResize)
+
         val controller = BrowserController(
             service = this,
             webContainer = webBox,
@@ -1722,7 +1775,8 @@ class FloatingService : Service() {
             onStatusChanged = { tabId, loading, error ->
                 handleBrowserStatus(tabId, loading, error)
             },
-            onSiteChanged = { refreshTextZoomUi() }
+            onSiteChanged = { refreshTextZoomUi() },
+            onNativeFullscreenChanged = { refreshModeAreas() }
         )
         browser = controller
 
@@ -1856,11 +1910,14 @@ class FloatingService : Service() {
     private fun refreshModeAreas() {
         val browserMode = mode == Mode.BROWSER
         val immersive = browserMode && browserFullscreenMode
+        val showFullscreenWindowControls = browserMode && (browserFullscreenMode || browser?.isFullscreen == true)
         browserArea?.visibility = if (browserMode) View.VISIBLE else View.GONE
         notesArea?.visibility = if (mode == Mode.NOTES) View.VISIBLE else View.GONE
         translateArea?.visibility = if (mode == Mode.TRANSLATE) View.VISIBLE else View.GONE
         topBarRow?.visibility = if (immersive) View.GONE else View.VISIBLE
         resizeHandleView?.visibility = if (immersive) View.GONE else View.VISIBLE
+        fullscreenDragHandle?.visibility = if (showFullscreenWindowControls) View.VISIBLE else View.GONE
+        fullscreenResizeHandle?.visibility = if (showFullscreenWindowControls) View.VISIBLE else View.GONE
         toolbarRow?.visibility = if (browserMode && !browserFullscreenMode) View.VISIBLE else View.GONE
         browserFullscreenBar?.visibility = if (immersive) View.VISIBLE else View.GONE
         updateTabStripVisibility()
