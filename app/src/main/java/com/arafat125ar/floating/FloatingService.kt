@@ -6,8 +6,6 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.BroadcastReceiver
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
@@ -429,7 +427,6 @@ class FloatingService : Service() {
     private fun minimizeToBubble() {
         if (minimized || rootView == null) return
         saveGeometryFromParams()
-        if (browserFullscreenMode) setBrowserFullscreen(false)
         browser?.exitFullscreen()
         notes?.flushPending()
         hideIme()
@@ -1218,18 +1215,6 @@ class FloatingService : Service() {
         }
     }
 
-    fun copyDiagnosticLog() {
-        val text = DiagLog.dump(this)
-        try {
-            val clipboard = getSystemService(ClipboardManager::class.java)
-            clipboard.setPrimaryClip(ClipData.newPlainText("Floating diagnostic log", text))
-            showToast("Diagnostic log copy hoyeche (${DiagLog.size()} lines)")
-        } catch (t: Throwable) {
-            CrashLogger.log(this, "FloatingService.copyDiagnosticLog", t)
-            showToast("Log copy kora jayni")
-        }
-    }
-
     // ---------------------------------------------------------------------------------------------
     // UI
     // ---------------------------------------------------------------------------------------------
@@ -1384,15 +1369,12 @@ class FloatingService : Service() {
             "⌂" to { browser?.goHome() },
             "+" to { browser?.newTab() },
             "DT" to { browser?.toggleDesktop() },
-            "Full" to { toggleBrowserFullscreen() },
-            "Log" to { copyDiagnosticLog() }
+            "Full" to { toggleBrowserFullscreen() }
         )
         toolSpecs.forEach { (label, action) ->
             val btn = makeToolButton(label).apply {
                 setOnClickListener { action() }
                 if (label == "Full") contentDescription = "Fullscreen webview inside window"
-                if (label == "Log") contentDescription = "Copy diagnostic log"
-                if (label == "Log") text = "Log"
             }
             if (label == "DT") desktopButton = btn
             toolbarButtons.add(btn)
@@ -1560,10 +1542,7 @@ class FloatingService : Service() {
             contentDescription = "Minimize to bubble"
             isClickable = true
             isFocusable = true
-            setOnClickListener {
-                setBrowserFullscreen(false)
-                minimizeToBubble()
-            }
+            setOnClickListener { minimizeToBubble() }
         }
         val bfExit = makeText("Exit", 13f, Color.WHITE, bold = true).apply {
             gravity = Gravity.CENTER
