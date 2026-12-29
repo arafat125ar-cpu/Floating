@@ -53,6 +53,10 @@ object SettingsStore {
     private const val KEY_RESIZE_MODE = "resize_mode"
     private const val KEY_SITE_VIEWPORT = "site_viewport_json"
     private const val KEY_SITE_ZOOM = "site_zoom_json"
+    private const val KEY_YT_DEFAULT_SPEED = "yt_default_speed"
+    private const val KEY_YT_DEFAULT_QUALITY = "yt_default_quality"
+    private const val KEY_YT_DEFAULT_CAPTIONS = "yt_default_captions"
+    private const val KEY_YT_DEFAULT_AUTOPLAY = "yt_default_autoplay"
     private const val KEY_HOME_MIGRATED = "home_migrated_v2"
     private const val KEY_ZOOM_SAFE_MIGRATED = "zoom_safe_v3"
     private const val KEY_GOOGLE_BOOKMARK_MIGRATED = "google_bookmark_v1"
@@ -141,6 +145,90 @@ object SettingsStore {
 
     /** Per-site text/element zoom bases. UI zoom stays global-only. */
     data class SiteZoomOverride(val textZoom: Int, val elementZoom: Int)
+
+    /** Defaults applied to every YouTube.com visit (per-tab speed can override speed only). */
+    data class YoutubeDefaults(
+        val speed: Float,
+        val quality: String,
+        val captions: String,
+        val autoplay: String
+    )
+
+    const val DEFAULT_YT_SPEED = 1.0f
+    const val DEFAULT_YT_QUALITY = "auto"
+    const val DEFAULT_YT_CAPTIONS = "default"
+    const val DEFAULT_YT_AUTOPLAY = "default"
+
+    val YT_SPEED_OPTIONS = listOf(0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
+    val YT_QUALITY_OPTIONS = listOf(
+        "auto" to "Auto (recommended)",
+        "tiny" to "144p",
+        "small" to "240p",
+        "medium" to "360p",
+        "large" to "480p",
+        "hd720" to "720p",
+        "hd1080" to "1080p",
+        "hd1440" to "1440p",
+        "hd2160" to "2160p"
+    )
+    val YT_TOGGLE_OPTIONS = listOf(
+        "default" to "Default (site)",
+        "off" to "Off",
+        "on" to "On"
+    )
+
+    fun youtubeDefaults(context: Context): YoutubeDefaults {
+        val p = prefs(context)
+        val rawSpeed = p.getFloat(KEY_YT_DEFAULT_SPEED, DEFAULT_YT_SPEED)
+        val speed = if (rawSpeed.isFinite()) rawSpeed.coerceIn(0.25f, 2.0f) else DEFAULT_YT_SPEED
+        val quality = p.getString(KEY_YT_DEFAULT_QUALITY, DEFAULT_YT_QUALITY) ?: DEFAULT_YT_QUALITY
+        val captions = p.getString(KEY_YT_DEFAULT_CAPTIONS, DEFAULT_YT_CAPTIONS) ?: DEFAULT_YT_CAPTIONS
+        val autoplay = p.getString(KEY_YT_DEFAULT_AUTOPLAY, DEFAULT_YT_AUTOPLAY) ?: DEFAULT_YT_AUTOPLAY
+        return YoutubeDefaults(
+            speed = speed,
+            quality = if (YT_QUALITY_OPTIONS.any { it.first == quality }) quality else DEFAULT_YT_QUALITY,
+            captions = if (captions == "on" || captions == "off") captions else DEFAULT_YT_CAPTIONS,
+            autoplay = if (autoplay == "on" || autoplay == "off") autoplay else DEFAULT_YT_AUTOPLAY
+        )
+    }
+
+    fun setYoutubeDefaults(context: Context, defaults: YoutubeDefaults) {
+        val speed = if (defaults.speed.isFinite()) {
+            defaults.speed.coerceIn(0.25f, 2.0f)
+        } else {
+            DEFAULT_YT_SPEED
+        }
+        val quality = if (YT_QUALITY_OPTIONS.any { it.first == defaults.quality }) {
+            defaults.quality
+        } else {
+            DEFAULT_YT_QUALITY
+        }
+        val captions = if (defaults.captions == "on" || defaults.captions == "off") {
+            defaults.captions
+        } else {
+            DEFAULT_YT_CAPTIONS
+        }
+        val autoplay = if (defaults.autoplay == "on" || defaults.autoplay == "off") {
+            defaults.autoplay
+        } else {
+            DEFAULT_YT_AUTOPLAY
+        }
+        prefs(context).edit()
+            .putFloat(KEY_YT_DEFAULT_SPEED, speed)
+            .putString(KEY_YT_DEFAULT_QUALITY, quality)
+            .putString(KEY_YT_DEFAULT_CAPTIONS, captions)
+            .putString(KEY_YT_DEFAULT_AUTOPLAY, autoplay)
+            .apply()
+    }
+
+    fun resetYoutubeDefaults(context: Context) {
+        prefs(context).edit()
+            .remove(KEY_YT_DEFAULT_SPEED)
+            .remove(KEY_YT_DEFAULT_QUALITY)
+            .remove(KEY_YT_DEFAULT_CAPTIONS)
+            .remove(KEY_YT_DEFAULT_AUTOPLAY)
+            .apply()
+    }
 
     private val DEFAULT_SITE_VIEWPORTS = mapOf(
         "facebook.com" to SiteViewportConfig(true, 420, 450),

@@ -11,6 +11,7 @@ A lightweight personal floating browser for Android, built in native Kotlin with
 - **Build 17:** four independent Aa modes — **T+W** (web text + elements), **T** (web text), **W** (web elements), **UI** (floating-window + Notes UI).
 - **Build 18:** UI mode now resizes text, padding, margins and button boxes together from one synchronised factor, so the floating window and Notes scale as one controllable unit. Web modes still never resize the floating UI.
 - **Build 19 (YouTube resize fix):** YouTube pauses a playing video when its viewport turns landscape, so on `youtube.com` and its subdomains the WebView is capped to at most 0.95x its height in width and centred; the rest of the window width stays empty. No reload, no JS, no crop. All other sites still fill the full width.
+- **Build 44 (YouTube settings + speed fix):** New **YouTube.com default video settings** card in the main app (default speed, quality/resolution, captions and autoplay). Defaults apply on every YouTube.com visit. A speed chosen from the YouTube player is remembered per tab and overrides only the app default speed for that tab, across every next video in the tab; minimizing to the bubble and reopening now restores the chosen playback speed instead of falling back to 1x. Other YouTube settings stay handled by YouTube itself.
 
 ## Download / install
 
@@ -81,6 +82,7 @@ CI only proves that the Gradle build succeeded. It does not install or test the 
 - **Bookmarks & homepage:** add/delete bookmarks, set a bookmark as homepage, or enter an optional custom homepage URL (blank = Floating Home).
 - **Translate languages:** source (Auto + languages) and target language selectors; changing them refreshes the Translate tab.
 - **Appearance:** Dark / Light / System, plus **Text size step** (A− / A+ step, 1–50%, default 5%).
+- **YouTube.com default video settings:** default playback speed (0.25x–2x, default 1x), quality/resolution (Auto or 144p–2160p; unavailable qualities fall back to the best available below the chosen level), captions (Default / Off / On) and autoplay (Default / Off / On). Applied to every YouTube.com visit. Per-tab speed picked inside the YouTube player is remembered for that tab (all next videos in the tab) and overrides only the app default speed without changing the saved app default; a tab without its own speed uses the app default.
 - **Clear cache (login thakbe):** clears WebView cache while keeping cookies/logins.
 
 ### Media pause
@@ -121,6 +123,7 @@ The unique icon lives at `assets/app_icon.png` (1024×1024). `tools/generate_ico
   - `MainActivity.kt` — setup screen, app toggle, appearance, languages, bookmarks/homepage, cache, crash log
   - `FloatingService.kt` — foreground service, overlay window/bubble, geometry, keyboard rules, mode switching, theme sync, media pause
   - `BrowserController.kt` — tabs (one live WebView per tab), bookmark home + URL box, text zoom, fullscreen video, download/upload, cache, theme refresh
+  - `YoutubeSettings.kt` — YouTube.com default player settings injection + per-tab playback speed persistence/recovery across minimize/restore
   - `NotesStore.kt`, `NotesController.kt` — local notes (unlimited), list/preview/editor, copy full note, auto-save, text-size scaling
   - `ActionModeHost.kt` — overlay root action-mode host; draws in-window text selection menu (Copy/Cut/Paste/Select all) for WebView and native text fields
   - `TranslateController.kt`, `Languages.kt` — embedded Google Translate tab + language list

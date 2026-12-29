@@ -387,6 +387,128 @@ class MainActivity : Activity() {
         }
         addSpaced(appearanceCard, clearZoomOverrides, 8)
 
+        // YouTube.com default video settings card.
+        val ytCard = card()
+        content.addView(ytCard)
+        cardTitle(ytCard, "YouTube.com default video settings")
+        ytCard.addView(
+            makeText(
+                "Ei default gulo prottekbar YouTube.com visit korle apply hobe (onno site e na). " +
+                    "Speed, quality/resolution, captions ar autoplay ekhane set korun. " +
+                    "Ekta tab er video player theke speed change korle oi tab er jonno shei speed mone thake " +
+                    "ebong app default speed ke shudhu oi tab e override kore — app settings er default change hoy na. " +
+                    "Video settings theke kono speed set na thakle app default speed apply hobe. " +
+                    "Window minimize kore abar kholleo speed thik thakbe.",
+                12f,
+                Palette.MUTED
+            ).apply { setLineSpacing(0f, 1.15f) }
+        )
+        val ytCurrent = SettingsStore.youtubeDefaults(this)
+
+        val ytSpeedLabels = SettingsStore.YT_SPEED_OPTIONS.map { formatYoutubeSpeed(it) }
+        val ytSpeedSpinner = makeLanguageSpinner(ytSpeedLabels)
+        val ytSpeedIndex = SettingsStore.YT_SPEED_OPTIONS.indexOfFirst {
+            kotlin.math.abs(it - ytCurrent.speed) < 0.001f
+        }.coerceAtLeast(0)
+        ytSpeedSpinner.setSelection(ytSpeedIndex, false)
+        ytSpeedSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                if (position !in SettingsStore.YT_SPEED_OPTIONS.indices) return
+                val speed = SettingsStore.YT_SPEED_OPTIONS[position]
+                val cur = SettingsStore.youtubeDefaults(this@MainActivity)
+                if (kotlin.math.abs(cur.speed - speed) < 0.001f) return
+                SettingsStore.setYoutubeDefaults(this@MainActivity, cur.copy(speed = speed))
+                FloatingController.refreshRunning(this@MainActivity)
+                toast("YouTube default speed: ${formatYoutubeSpeed(speed)}")
+            }
+
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
+        addLanguageRow(ytCard, "Speed", ytSpeedSpinner, 12)
+
+        val ytQualityLabels = SettingsStore.YT_QUALITY_OPTIONS.map { it.second }
+        val ytQualitySpinner = makeLanguageSpinner(ytQualityLabels)
+        val ytQualityIndex = SettingsStore.YT_QUALITY_OPTIONS.indexOfFirst {
+            it.first == ytCurrent.quality
+        }.coerceAtLeast(0)
+        ytQualitySpinner.setSelection(ytQualityIndex, false)
+        ytQualitySpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                if (position !in SettingsStore.YT_QUALITY_OPTIONS.indices) return
+                val option = SettingsStore.YT_QUALITY_OPTIONS[position]
+                val cur = SettingsStore.youtubeDefaults(this@MainActivity)
+                if (cur.quality == option.first) return
+                SettingsStore.setYoutubeDefaults(this@MainActivity, cur.copy(quality = option.first))
+                FloatingController.refreshRunning(this@MainActivity)
+                toast("YouTube default quality: ${option.second}")
+            }
+
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
+        addLanguageRow(ytCard, "Quality", ytQualitySpinner, 8)
+
+        val ytCaptionLabels = SettingsStore.YT_TOGGLE_OPTIONS.map { it.second }
+        val ytCaptionSpinner = makeLanguageSpinner(ytCaptionLabels)
+        val ytCaptionIndex = SettingsStore.YT_TOGGLE_OPTIONS.indexOfFirst {
+            it.first == ytCurrent.captions
+        }.coerceAtLeast(0)
+        ytCaptionSpinner.setSelection(ytCaptionIndex, false)
+        ytCaptionSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                if (position !in SettingsStore.YT_TOGGLE_OPTIONS.indices) return
+                val option = SettingsStore.YT_TOGGLE_OPTIONS[position]
+                val cur = SettingsStore.youtubeDefaults(this@MainActivity)
+                if (cur.captions == option.first) return
+                SettingsStore.setYoutubeDefaults(this@MainActivity, cur.copy(captions = option.first))
+                FloatingController.refreshRunning(this@MainActivity)
+                toast("YouTube default captions: ${option.second}")
+            }
+
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
+        addLanguageRow(ytCard, "Captions", ytCaptionSpinner, 8)
+
+        val ytAutoplaySpinner = makeLanguageSpinner(ytCaptionLabels)
+        val ytAutoplayIndex = SettingsStore.YT_TOGGLE_OPTIONS.indexOfFirst {
+            it.first == ytCurrent.autoplay
+        }.coerceAtLeast(0)
+        ytAutoplaySpinner.setSelection(ytAutoplayIndex, false)
+        ytAutoplaySpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                if (position !in SettingsStore.YT_TOGGLE_OPTIONS.indices) return
+                val option = SettingsStore.YT_TOGGLE_OPTIONS[position]
+                val cur = SettingsStore.youtubeDefaults(this@MainActivity)
+                if (cur.autoplay == option.first) return
+                SettingsStore.setYoutubeDefaults(this@MainActivity, cur.copy(autoplay = option.first))
+                FloatingController.refreshRunning(this@MainActivity)
+                toast("YouTube default autoplay: ${option.second}")
+            }
+
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
+        addLanguageRow(ytCard, "Autoplay", ytAutoplaySpinner, 8)
+
+        addSpaced(
+            ytCard,
+            makeText(
+                "Default (site) mane YouTube nijei decide korbe. Quality option current video te na thakle " +
+                    "YouTube er available best quality use hobe. Caption/autoplay YouTube nijei mone rakhe, " +
+                    "tai shudhu speed-i per-tab track kora hoy.",
+                11f,
+                Palette.MUTED
+            ).apply { setLineSpacing(0f, 1.15f) },
+            10
+        )
+        val resetYtBtn = secondaryButton("Reset YouTube defaults (1x, Auto, Site)").apply {
+            setOnClickListener {
+                SettingsStore.resetYoutubeDefaults(this@MainActivity)
+                FloatingController.refreshRunning(this@MainActivity)
+                toast("YouTube defaults reset hoyeche")
+                recreate()
+            }
+        }
+        addSpaced(ytCard, resetYtBtn, 10)
+
         // Per-site tuning card (synchronised with the bookmark list).
         val siteCard = card()
         content.addView(siteCard)
@@ -663,6 +785,15 @@ class MainActivity : Activity() {
         spinner.background = roundedBg(Palette.SURFACE_2, 10f, Palette.STROKE, 1f)
         spinner.setPopupBackgroundDrawable(roundedBg(Palette.SURFACE, 10f, Palette.STROKE, 1f))
         return spinner
+    }
+
+    private fun formatYoutubeSpeed(speed: Float): String {
+        val rounded = Math.round(speed * 100f) / 100f
+        return if (kotlin.math.abs(rounded - rounded.toInt()) < 0.001f) {
+            "${rounded.toInt()}x"
+        } else {
+            "${rounded}x"
+        }
     }
 
     private fun addLanguageRow(parent: LinearLayout, label: String, spinner: Spinner, topDp: Int) {

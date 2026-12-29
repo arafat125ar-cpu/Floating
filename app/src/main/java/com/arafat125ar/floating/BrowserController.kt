@@ -12,6 +12,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.DownloadListener
+import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.URLUtil
@@ -85,6 +86,8 @@ class BrowserController(
     private val capScale = java.util.WeakHashMap<WebView, Float>()
     /** WebView -> last meta-viewport state ("cssWidth@scale", "0" = restored) for YouTube. */
     private val youtubeViewportState = java.util.WeakHashMap<WebView, String>()
+    /** Per-tab YouTube playback speed chosen from the video player (never touches app defaults). */
+    private val tabYoutubeSpeed = HashMap<Long, Float>()
     private var customCallback: WebChromeClient.CustomViewCallback? = null
     private var lastCacheCheckAt = 0L
     private var windowWidthPx = 0
@@ -129,6 +132,7 @@ class BrowserController(
         if (tabs.size >= MAX_TABS) {
             val victim = tabs.firstOrNull { it.id != activeId } ?: return
             destroyTabWebView(victim.id)
+            tabYoutubeSpeed.remove(victim.id)
             tabs.remove(victim)
             tabLoading.remove(victim.id)
             tabErrors.remove(victim.id)
@@ -175,6 +179,7 @@ class BrowserController(
         val closingActive = id == activeId
         if (closingActive) exitFullscreen()
         destroyTabWebView(id)
+        tabYoutubeSpeed.remove(id)
         tabLoading.remove(id)
         tabErrors.remove(id)
         tabs.removeAt(index)
@@ -308,6 +313,12 @@ class BrowserController(
     fun refreshSiteSettings() {
         refreshContentWidth()
         applyTextZoomToAll(force = true)
+        for ((id, wv) in webViews) {
+            val url = tabUrl(id, wv) ?: wv.url
+            if (isYoutubeHost(url)) {
+                YoutubeSettings.configure(wv, youtubeDefaults(), tabYoutubeSpeed[id])
+            }
+        }
         onSiteChanged()
     }
 
@@ -446,6 +457,36 @@ class BrowserController(
         notifyStatus(activeId)
     }
 
+    private inner class YoutubeSpeedBridge(private val tabId: Long) {
+        @JavascriptInterface
+        fun setSpeed(speed: Double) {
+            if (!speed.isFinite() || speed < 0.25 || speed > 4.0) return
+            service.mainHandler.post {
+                if (!destroyed && tabs.any { it.id == tabId }) {
+                    tabYoutubeSpeed[tabId] = speed.toFloat()
+                }
+            }
+        }
+    }
+
+    private fun youtubeDefaults(): SettingsStore.YoutubeDefaults =
+        SettingsStore.youtubeDefaults(service)
+
+    private fun tabIdForWebView(wv: WebView): Long? =
+        webViews.entries.firstOrNull { it.value === wv }?.key
+
+    private fun syncYoutubeSettings(wv: WebView, url: String?, tabId: Long? = null) {
+        val id = tabId ?: tabIdForWebView(wv) ?: return
+        if (!isYoutubeHost(url ?: wv.url)) return
+        YoutubeSettings.configure(wv, youtubeDefaults(), tabYoutubeSpeed[id])
+    }
+
+    private fun reapplyYoutubeSettings(wv: WebView) {
+        val id = tabIdForWebView(wv) ?: return
+        if (!isYoutubeHost(wv.url)) return
+        YoutubeSettings.reapply(wv, youtubeDefaults(), tabYoutubeSpeed[id])
+    }
+
     /** Reloads built-in Floating Home tabs so bookmark changes appear immediately. */
     fun refreshHomePages() {
         for ((id, wv) in webViews) {
@@ -499,6 +540,8 @@ class BrowserController(
         } catch (t: Throwable) {
             CrashLogger.log(service, "BrowserController.resumeTab", t)
         }
+        // YouTube resets playbackRate to 1x after WebView pause/resume (minimize -> reopen).
+        reapplyYoutubeSettings(wv)
     }
 
     fun clearCache() {
@@ -539,6 +582,7 @@ class BrowserController(
         exitFullscreen()
         for (id in webViews.keys.toList()) destroyTabWebView(id)
         webViews.clear()
+        tabYoutubeSpeed.clear()
         tabs.clear()
         activeId = 0
         webContainer.removeAllViews()
@@ -1078,6 +1122,7 @@ class BrowserController(
             diagLabel = "tab$tabId"
         }
         wv.addJavascriptInterface(DiagBridge("tab$tabId"), "__floatingDiagLog")
+        wv.addJavascriptInterface(YoutubeSpeedBridge(tabId), "__floatingYoutubeBridge")
         DiagLog.event("webview-create", "tab$tabId url=${tab.url}")
         wv.layoutParams = FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
@@ -1134,6 +1179,7 @@ class BrowserController(
                     youtubeViewportState.remove(view)
                     applyContentWidth(view, url ?: view.url)
                     applyZoomToWebView(view, url ?: view.url)
+                    syncYoutubeSettings(view, url ?: view.url, tabId)
                 }
                 tabErrors.remove(tabId)
                 tabLoading[tabId] = true
@@ -1148,6 +1194,7 @@ class BrowserController(
                     DiagLog.event("native-url", "doUpdateVisitedHistory tab$tabId $url")
                     applyContentWidth(view, url ?: view.url)
                     applyZoomToWebView(view, url ?: view.url)
+                    syncYoutubeSettings(view, url ?: view.url, tabId)
                     if (WebZoom.isVideoHost(url ?: view.url)) {
                         view.evaluateJavascript(DiagScript.environment, null)
                     }
@@ -1163,6 +1210,7 @@ class BrowserController(
                     youtubeViewportState.remove(view)
                     applyContentWidth(view, liveUrl)
                     applyZoomToWebView(view, liveUrl)
+                    syncYoutubeSettings(view, liveUrl, tabId)
                 }
             }
 
@@ -1182,6 +1230,11 @@ class BrowserController(
                     applyZoomToWebView(
                         view,
                         view.url ?: url ?: tabs.firstOrNull { it.id == tabId }?.url
+                    )
+                    syncYoutubeSettings(
+                        view,
+                        view.url ?: url ?: tabs.firstOrNull { it.id == tabId }?.url,
+                        tabId
                     )
                 }
                 val current = tabs.firstOrNull { it.id == tabId } ?: return
@@ -1326,6 +1379,7 @@ class BrowserController(
 
         installDiagScript(wv)
         YoutubeViewport.install(wv)
+        YoutubeSettings.install(wv)
 
         return wv
     }
