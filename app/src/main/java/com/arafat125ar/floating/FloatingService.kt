@@ -28,6 +28,7 @@ import android.provider.Settings
 import android.util.DisplayMetrics
 import android.view.Display
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -614,6 +615,101 @@ class FloatingService : Service() {
                 else -> false
             }
         }
+    }
+
+    /**
+     * Long-press to move a floating control group inside its container. A normal tap still reaches
+     * the original button, and dragging is clamped so the whole group always stays in the window.
+     */
+    private fun attachMoveWithinWindow(
+        target: View,
+        parent: ViewGroup,
+        sources: List<View> = listOf(target)
+    ) {
+        val slop = ViewConfiguration.get(this).scaledTouchSlop
+        var downRawX = 0f
+        var downRawY = 0f
+        var startTransX = 0f
+        var startTransY = 0f
+        var tracking = false
+        var longPressed = false
+
+        val longPress = Runnable {
+            if (!tracking) return@Runnable
+            longPressed = true
+            target.alpha = 0.82f
+            try {
+                target.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            } catch (_: Throwable) {
+                // Ignore.
+            }
+        }
+
+        fun handleTouch(view: View, event: MotionEvent): Boolean {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downRawX = event.rawX
+                    downRawY = event.rawY
+                    startTransX = target.translationX
+                    startTransY = target.translationY
+                    tracking = true
+                    longPressed = false
+                    target.alpha = 1f
+                    target.removeCallbacks(longPress)
+                    view.postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
+                    return false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (!tracking) return false
+                    val dx = event.rawX - downRawX
+                    val dy = event.rawY - downRawY
+                    if (!longPressed) {
+                        if (hypot(dx.toDouble(), dy.toDouble()) > slop.toDouble()) {
+                            tracking = false
+                            target.removeCallbacks(longPress)
+                        }
+                        return false
+                    }
+                    val minX = -target.left.toFloat()
+                    val maxX = (parent.width - target.width - target.left)
+                        .coerceAtLeast(0).toFloat()
+                    val minY = -target.top.toFloat()
+                    val maxY = (parent.height - target.height - target.top)
+                        .coerceAtLeast(0).toFloat()
+                    target.translationX = (startTransX + dx).coerceIn(minX, maxX)
+                    target.translationY = (startTransY + dy).coerceIn(minY, maxY)
+                    return true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (!tracking && !longPressed) return false
+                    view.removeCallbacks(longPress)
+                    val consumed = longPressed
+                    tracking = false
+                    longPressed = false
+                    target.alpha = 1f
+                    if (consumed) clampMoveInsideWindow(target, parent)
+                    return consumed
+                }
+                else -> return false
+            }
+        }
+
+        for (source in sources) {
+            source.setOnTouchListener { view, event -> handleTouch(view, event) }
+        }
+        parent.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            clampMoveInsideWindow(target, parent)
+        }
+    }
+
+    private fun clampMoveInsideWindow(view: View, parent: ViewGroup) {
+        if (parent.width <= 0 || parent.height <= 0) return
+        val minX = -view.left.toFloat()
+        val maxX = (parent.width - view.width - view.left).coerceAtLeast(0).toFloat()
+        val minY = -view.top.toFloat()
+        val maxY = (parent.height - view.height - view.top).coerceAtLeast(0).toFloat()
+        view.translationX = view.translationX.coerceIn(minX, maxX)
+        view.translationY = view.translationY.coerceIn(minY, maxY)
     }
 
     private fun attachResize(view: View) {
@@ -1580,6 +1676,8 @@ class FloatingService : Service() {
         browserFullscreenClose = bfClose
         browserFullscreenMin = bfMin
         browserFullscreenExit = bfExit
+        // Hold anywhere on the bar (including its buttons) to drag the whole group.
+        attachMoveWithinWindow(bfBar, root, listOf(bfBar, bfClose, bfMin, bfExit))
 
         // Fullscreen video layer covers the whole floating window (inside the window, not the device).
         val full = FrameLayout(this).apply {
@@ -1611,6 +1709,8 @@ class FloatingService : Service() {
         )
         fullscreenLayer = full
         fullscreenExit = exit
+        // Hold the video exit button to move it within the fullscreen layer.
+        attachMoveWithinWindow(exit, full)
 
         val controller = BrowserController(
             service = this,
