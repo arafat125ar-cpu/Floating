@@ -88,6 +88,10 @@ class BrowserController(
     private val youtubeViewportState = java.util.WeakHashMap<WebView, String>()
     /** Per-tab YouTube playback speed chosen from the video player (never touches app defaults). */
     private val tabYoutubeSpeed = HashMap<Long, Float>()
+    /** Per-tab YouTube quality/captions/autoplay choices made in YouTube's own settings UI. */
+    private val tabYoutubeQualityUser = HashMap<Long, Boolean>()
+    private val tabYoutubeCaptions = HashMap<Long, String>()
+    private val tabYoutubeAutoplay = HashMap<Long, String>()
     private var customCallback: WebChromeClient.CustomViewCallback? = null
     private var lastCacheCheckAt = 0L
     private var windowWidthPx = 0
@@ -316,7 +320,14 @@ class BrowserController(
         for ((id, wv) in webViews) {
             val url = tabUrl(id, wv) ?: wv.url
             if (isYoutubeHost(url)) {
-                YoutubeSettings.configure(wv, youtubeDefaults(), tabYoutubeSpeed[id])
+                YoutubeSettings.configure(
+                    wv,
+                    youtubeDefaults(),
+                    tabYoutubeSpeed[id],
+                    tabYoutubeQualityUser[id] == true,
+                    tabYoutubeCaptions[id],
+                    tabYoutubeAutoplay[id]
+                )
             }
         }
         onSiteChanged()
@@ -467,6 +478,22 @@ class BrowserController(
                 }
             }
         }
+
+        @JavascriptInterface
+        fun setOverride(kind: String, value: String) {
+            service.mainHandler.post {
+                if (destroyed || !tabs.any { it.id == tabId }) return@post
+                when (kind) {
+                    "quality" -> if (value == "user") tabYoutubeQualityUser[tabId] = true
+                    "captions" -> if (value == "on" || value == "off") {
+                        tabYoutubeCaptions[tabId] = value
+                    }
+                    "autoplay" -> if (value == "on" || value == "off") {
+                        tabYoutubeAutoplay[tabId] = value
+                    }
+                }
+            }
+        }
     }
 
     private fun youtubeDefaults(): SettingsStore.YoutubeDefaults =
@@ -478,13 +505,27 @@ class BrowserController(
     private fun syncYoutubeSettings(wv: WebView, url: String?, tabId: Long? = null) {
         val id = tabId ?: tabIdForWebView(wv) ?: return
         if (!isYoutubeHost(url ?: wv.url)) return
-        YoutubeSettings.configure(wv, youtubeDefaults(), tabYoutubeSpeed[id])
+        YoutubeSettings.configure(
+            wv,
+            youtubeDefaults(),
+            tabYoutubeSpeed[id],
+            tabYoutubeQualityUser[id] == true,
+            tabYoutubeCaptions[id],
+            tabYoutubeAutoplay[id]
+        )
     }
 
     private fun reapplyYoutubeSettings(wv: WebView) {
         val id = tabIdForWebView(wv) ?: return
         if (!isYoutubeHost(wv.url)) return
-        YoutubeSettings.reapply(wv, youtubeDefaults(), tabYoutubeSpeed[id])
+        YoutubeSettings.reapply(
+            wv,
+            youtubeDefaults(),
+            tabYoutubeSpeed[id],
+            tabYoutubeQualityUser[id] == true,
+            tabYoutubeCaptions[id],
+            tabYoutubeAutoplay[id]
+        )
     }
 
     /** Reloads built-in Floating Home tabs so bookmark changes appear immediately. */

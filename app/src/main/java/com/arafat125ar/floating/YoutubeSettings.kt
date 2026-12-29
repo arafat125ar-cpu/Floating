@@ -46,6 +46,17 @@ object YoutubeSettings {
           api.lastSettingsKick = 0;
           api.lastCaptionActionAt = 0;
           api.lastAutoplayActionAt = 0;
+          api.tabCaptions = null;
+          api.tabAutoplay = null;
+          api.tabQualityUser = false;
+          api.reportedCaptions = null;
+          api.reportedAutoplay = null;
+          api.reportedQualityUser = false;
+          api.userEditUntil = 0;
+          api.editSnap = null;
+          api.editSnapAt = 0;
+          api.menuIntent = '';
+          api.menuIntentUntil = 0;
           api.installed = false;
 
           api.validSpeed = function(v) {
@@ -483,32 +494,61 @@ object YoutubeSettings {
               if (!target) return;
               api.lastPointerAt = Date.now();
               var menu = api.isMenuTarget(ev);
-              if (ev.type === 'click') {
-                if (!menu) return;
-                var parsed = api.parseGestureSpeed(ev);
-                if (parsed !== null) {
-                  api.setTabSpeedFromUser(parsed);
-                  return;
+              if (ev.type !== 'click') {
+                // pointerdown/touchstart/mousedown: arm only for likely menu/control items.
+                if (menu) {
+                  var lab = api.gestureLabel(ev);
+                  if (!api.isNonSpeedMenuLabel(lab)) {
+                    api.gestureKey = api.pageIdentity();
+                    api.userSpeedUntil = Date.now() + 1600;
+                  } else if (lab && !api.parseGestureSpeed(ev)) {
+                    api.armSettingsEdit();
+                  }
+                } else {
+                  api.setMenuIntent('');
+                  if (api.detectControlIntent(ev)) api.armSettingsEdit();
                 }
-                var label = api.gestureLabel(ev);
-                if (api.isNonSpeedMenuLabel(label)) {
-                  api.userSpeedUntil = 0;
-                  api.gestureKey = '';
-                  return;
-                }
-                // Unknown/localized speed item: let the immediate rate change be captured.
-                api.gestureKey = api.pageIdentity();
-                api.userSpeedUntil = Date.now() + 1400;
                 return;
               }
-              // pointerdown/touchstart/mousedown: arm only for likely menu items.
-              if (menu) {
-                var lab = api.gestureLabel(ev);
-                if (!api.isNonSpeedMenuLabel(lab)) {
-                  api.gestureKey = api.pageIdentity();
-                  api.userSpeedUntil = Date.now() + 1600;
-                }
+              if (!menu) {
+                api.setMenuIntent('');
+                if (api.detectControlIntent(ev)) api.armSettingsEdit();
+                return;
               }
+              var parsed = api.parseGestureSpeed(ev);
+              if (parsed !== null) {
+                api.setMenuIntent('');
+                api.setTabSpeedFromUser(parsed);
+                return;
+              }
+              var label = api.gestureLabel(ev);
+              var active = api.activeMenuIntent();
+              var settingsIntent = active === 'captions' || active === 'autoplay' ||
+                active === 'quality';
+              if (!api.isNonSpeedMenuLabel(label) && !settingsIntent) {
+                // Unknown/localized menu item: let an immediate rate change be captured as
+                // tab speed, while also watching state changes for localized quality/captions/
+                // autoplay options.
+                api.gestureKey = api.pageIdentity();
+                api.userSpeedUntil = Date.now() + 1400;
+                api.armSettingsEdit();
+                return;
+              }
+              api.userSpeedUntil = 0;
+              api.gestureKey = '';
+              var t = api.cleanText(label).toLowerCase();
+              var intent = '';
+              if (api.isQualityCategoryLabel(t)) intent = 'quality';
+              else if (api.isCaptionLabel(t)) intent = 'captions';
+              else if (api.isAutoplayLabel(t)) intent = 'autoplay';
+              else if (api.isQualityChoiceLabel(t)) {
+                api.setTabQualityUser();
+                intent = 'quality';
+              } else if (active === 'quality') {
+                api.setTabQualityUser();
+              }
+              if (intent) api.setMenuIntent(intent);
+              api.armSettingsEdit();
             } catch (e) {}
           };
 
@@ -518,6 +558,14 @@ object YoutubeSettings {
               if (k === '<' || k === '>' || (ev.shiftKey && (k === ',' || k === '.'))) {
                 api.gestureKey = api.pageIdentity();
                 api.userSpeedUntil = Date.now() + 1300;
+                return;
+              }
+              if (k === 'c' || k === 'C') {
+                var target = ev && ev.target;
+                var tag = String((target && target.tagName) || '').toLowerCase();
+                if (tag === 'input' || tag === 'textarea' ||
+                    (target && target.isContentEditable)) return;
+                api.armSettingsEdit();
               }
             } catch (e) {}
           };
@@ -705,8 +753,173 @@ object YoutubeSettings {
             return null;
           };
 
+          api.desiredCaptions = function() {
+            if (api.tabCaptions === 'on' || api.tabCaptions === 'off') return api.tabCaptions;
+            return String(api.defaults.captions || 'default');
+          };
+
+          api.desiredAutoplay = function() {
+            if (api.tabAutoplay === 'on' || api.tabAutoplay === 'off') return api.tabAutoplay;
+            return String(api.defaults.autoplay || 'default');
+          };
+
+          api.currentQuality = function() {
+            var p = api.player();
+            if (!p || typeof p.getPlaybackQuality !== 'function') return null;
+            try {
+              var q = p.getPlaybackQuality();
+              return q ? String(q) : null;
+            } catch (e) { return null; }
+          };
+
+          api.reportSetting = function(kind, value) {
+            try {
+              var b = window.__floatingYoutubeBridge;
+              if (b && typeof b.setOverride === 'function') b.setOverride(kind, String(value));
+            } catch (e) {}
+          };
+
+          api.setTabCaptionsFromUser = function(on) {
+            if (typeof on !== 'boolean') return;
+            var value = on ? 'on' : 'off';
+            if (api.tabCaptions === value) return;
+            api.tabCaptions = value;
+            api.reportedCaptions = value;
+            api.reportSetting('captions', value);
+          };
+
+          api.setTabAutoplayFromUser = function(on) {
+            if (typeof on !== 'boolean') return;
+            var value = on ? 'on' : 'off';
+            if (api.tabAutoplay === value) return;
+            api.tabAutoplay = value;
+            api.reportedAutoplay = value;
+            api.reportSetting('autoplay', value);
+          };
+
+          api.setTabQualityUser = function() {
+            if (api.tabQualityUser) return;
+            api.tabQualityUser = true;
+            api.reportedQualityUser = true;
+            api.reportSetting('quality', 'user');
+          };
+
+          api.isEditingSettings = function() {
+            return api.userEditUntil > 0 && Date.now() <= api.userEditUntil;
+          };
+
+          api.candidateText = function(el) {
+            var parts = [];
+            try { parts.push(el.id); } catch (e) {}
+            try {
+              parts.push(typeof el.className === 'string'
+                ? el.className : (el.getAttribute && el.getAttribute('class')));
+            } catch (e) {}
+            try { parts.push(el.getAttribute && el.getAttribute('aria-label')); } catch (e) {}
+            try { parts.push(el.getAttribute && el.getAttribute('title')); } catch (e) {}
+            try {
+              var tc = api.cleanText(el.textContent);
+              if (tc && tc.length <= 80) parts.push(tc);
+            } catch (e) {}
+            return api.cleanText(parts.join(' ')).toLowerCase();
+          };
+
+          api.isCaptionLabel = function(text) {
+            return /(caption|subtitle|closed.?caption|\bcc\b|সাবটাইটেল|ক্যাপশন|उपशीर्षक|कैप्शन)/.test(text);
+          };
+
+          api.isAutoplayLabel = function(text) {
+            return /(autonav|autoplay|auto.?play|অটোপ্লে|ऑटोप्ले)/.test(text);
+          };
+
+          api.isQualityCategoryLabel = function(text) {
+            return /(quality|resolution|গুণমান|রেজোলিউশন|गुणवत्ता|रेज़ोल्यूशन)/.test(text);
+          };
+
+          api.isQualityChoiceLabel = function(text) {
+            if (/^[0-9]+\s*p/.test(text)) return true;
+            if (/^(auto|automatic)\b/.test(text)) return true;
+            return false;
+          };
+
+          api.detectControlIntent = function(ev) {
+            var cands = api.gestureCandidates(ev);
+            var capBtn = api.captionButton();
+            var autoBtn = api.autoplayButton();
+            for (var i = 0; i < cands.length && i < 12; i++) {
+              var el = cands[i];
+              if (capBtn && (el === capBtn || (capBtn.contains && capBtn.contains(el)) ||
+                  (el.contains && el.contains(capBtn)))) return 'captions';
+              if (autoBtn && (el === autoBtn || (autoBtn.contains && autoBtn.contains(el)) ||
+                  (el.contains && el.contains(autoBtn)))) return 'autoplay';
+              var txt = api.candidateText(el);
+              if (api.isCaptionLabel(txt)) return 'captions';
+              if (api.isAutoplayLabel(txt)) return 'autoplay';
+            }
+            return '';
+          };
+
+          api.setMenuIntent = function(kind) {
+            api.menuIntent = kind || '';
+            api.menuIntentUntil = kind ? Date.now() + 15000 : 0;
+          };
+
+          api.activeMenuIntent = function() {
+            if (!api.menuIntent || Date.now() > api.menuIntentUntil) return '';
+            return api.menuIntent;
+          };
+
+          api.takeSettingSnapshot = function() {
+            api.editSnap = {
+              captions: api.captionsOn(),
+              autoplay: api.autoplayOn(),
+              quality: api.currentQuality()
+            };
+            api.editSnapAt = Date.now();
+          };
+
+          api.captureUserSettings = function() {
+            if (!api.enabled || api.isAd()) return;
+            if (!api.editSnap) return;
+            var snap = api.editSnap;
+            var cap = api.captionsOn();
+            if ((cap === true || cap === false) && snap.captions !== cap) {
+              if (!(snap.captions === null && cap === false)) {
+                api.setTabCaptionsFromUser(cap);
+              }
+            }
+            var auto = api.autoplayOn();
+            if ((auto === true || auto === false) && snap.autoplay !== auto) {
+              if (!(snap.autoplay === null && auto === false)) {
+                api.setTabAutoplayFromUser(auto);
+              }
+            }
+            var q = api.currentQuality();
+            if (q && snap.quality && q !== snap.quality) {
+              api.setTabQualityUser();
+            }
+            snap.captions = (cap === true || cap === false) ? cap : snap.captions;
+            snap.autoplay = (auto === true || auto === false) ? auto : snap.autoplay;
+            snap.quality = q || snap.quality;
+          };
+
+          api.armSettingsEdit = function() {
+            var now = Date.now();
+            if (!api.editSnap || now - api.editSnapAt > 250) api.takeSettingSnapshot();
+            api.userEditUntil = now + 2800;
+            api.settingsWindowUntil = Math.max(api.settingsWindowUntil || 0, now + 6000);
+            var delays = [0, 150, 400, 800, 1500, 2400, 3200];
+            for (var i = 0; i < delays.length; i++) {
+              (function(d) {
+                setTimeout(function() {
+                  try { api.captureUserSettings(); } catch (e) {}
+                }, d);
+              })(delays[i]);
+            }
+          };
+
           api.applyCaptions = function() {
-            var want = String(api.defaults.captions || 'default');
+            var want = api.desiredCaptions();
             if (want === 'default') return true;
             var wantOn = want === 'on';
             var current = api.captionsOn();
@@ -864,7 +1077,7 @@ object YoutubeSettings {
           };
 
           api.applyAutoplay = function() {
-            var want = String(api.defaults.autoplay || 'default');
+            var want = api.desiredAutoplay();
             if (want === 'default') return true;
             var wantOn = want === 'on';
             var current = api.autoplayOn();
@@ -905,14 +1118,19 @@ object YoutubeSettings {
               api.settingsKey = key;
               api.qualityDone = '';
             }
-            var qKey = key + '|' + api.defaults.quality;
-            if (api.qualityDone !== qKey) {
-              if (api.applyQuality()) api.qualityDone = qKey;
+            var editing = api.isEditingSettings();
+            if (!api.tabQualityUser && !editing) {
+              var qKey = key + '|' + api.defaults.quality;
+              if (api.qualityDone !== qKey) {
+                if (api.applyQuality()) api.qualityDone = qKey;
+              }
             }
-            // Keep checking captions/autoplay during the first seconds: YouTube re-initialises
-            // its toggles about a second after navigation and can undo a single early change.
-            api.applyCaptions();
-            api.applyAutoplay();
+            if (!editing) {
+              // Keep checking captions/autoplay during the first seconds: YouTube
+              // re-initialises its toggles after navigation and can undo one early change.
+              api.applyCaptions();
+              api.applyAutoplay();
+            }
           };
 
           api.scheduleSettings = function(delays) {
@@ -984,6 +1202,18 @@ object YoutubeSettings {
             if (typeof cfg.tabSpeed === 'number' && api.validSpeed(cfg.tabSpeed)) {
               api.tabSpeed = cfg.tabSpeed;
               api.reportedTabSpeed = cfg.tabSpeed;
+            }
+            if (cfg.tabQualityUser === true) {
+              api.tabQualityUser = true;
+              api.reportedQualityUser = true;
+            }
+            if (cfg.tabCaptions === 'on' || cfg.tabCaptions === 'off') {
+              api.tabCaptions = cfg.tabCaptions;
+              api.reportedCaptions = cfg.tabCaptions;
+            }
+            if (cfg.tabAutoplay === 'on' || cfg.tabAutoplay === 'off') {
+              api.tabAutoplay = cfg.tabAutoplay;
+              api.reportedAutoplay = cfg.tabAutoplay;
             }
             api.configured = true;
             return true;
@@ -1152,7 +1382,13 @@ object YoutubeSettings {
         }
     }
 
-    private fun configJson(defaults: SettingsStore.YoutubeDefaults, tabSpeed: Float?): String {
+    private fun configJson(
+        defaults: SettingsStore.YoutubeDefaults,
+        tabSpeed: Float?,
+        tabQualityUser: Boolean,
+        tabCaptions: String?,
+        tabAutoplay: String?
+    ): String {
         return JSONObject()
             .put("enabled", true)
             .put("speed", defaults.speed.toDouble())
@@ -1160,12 +1396,22 @@ object YoutubeSettings {
             .put("captions", defaults.captions)
             .put("autoplay", defaults.autoplay)
             .put("tabSpeed", tabSpeed?.toDouble() ?: JSONObject.NULL)
+            .put("tabQualityUser", tabQualityUser)
+            .put("tabCaptions", tabCaptions ?: JSONObject.NULL)
+            .put("tabAutoplay", tabAutoplay ?: JSONObject.NULL)
             .toString()
     }
 
-    fun configure(wv: WebView, defaults: SettingsStore.YoutubeDefaults, tabSpeed: Float?) {
+    fun configure(
+        wv: WebView,
+        defaults: SettingsStore.YoutubeDefaults,
+        tabSpeed: Float?,
+        tabQualityUser: Boolean = false,
+        tabCaptions: String? = null,
+        tabAutoplay: String? = null
+    ) {
         try {
-            val json = configJson(defaults, tabSpeed)
+            val json = configJson(defaults, tabSpeed, tabQualityUser, tabCaptions, tabAutoplay)
             val fast = "(function(){try{var a=window.__floatingYoutubeSettings;" +
                 "if(!a)return 0;a.configure($json);return 1;}catch(e){return 0;}})()"
             wv.evaluateJavascript(fast) { result ->
@@ -1176,9 +1422,16 @@ object YoutubeSettings {
         }
     }
 
-    fun reapply(wv: WebView, defaults: SettingsStore.YoutubeDefaults, tabSpeed: Float?) {
+    fun reapply(
+        wv: WebView,
+        defaults: SettingsStore.YoutubeDefaults,
+        tabSpeed: Float?,
+        tabQualityUser: Boolean = false,
+        tabCaptions: String? = null,
+        tabAutoplay: String? = null
+    ) {
         try {
-            val json = configJson(defaults, tabSpeed)
+            val json = configJson(defaults, tabSpeed, tabQualityUser, tabCaptions, tabAutoplay)
             val fast = "(function(){try{var a=window.__floatingYoutubeSettings;" +
                 "if(!a)return 0;a.reapply($json);return 1;}catch(e){return 0;}})()"
             wv.evaluateJavascript(fast) { result ->
