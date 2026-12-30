@@ -82,6 +82,7 @@ class BrowserController(
     private var paused = false
     private var destroyed = false
     private var customView: View? = null
+    private var customViewUrl: String? = null
     /** WebView -> scale currently applied by the YouTube CSS-height floor (hysteresis state). */
     private val capScale = java.util.WeakHashMap<WebView, Float>()
     /** WebView -> last meta-viewport state ("cssWidth@scale", "0" = restored) for YouTube. */
@@ -316,6 +317,7 @@ class BrowserController(
     /** Re-applies per-site layout and zoom after the app settings changed. */
     fun refreshSiteSettings() {
         refreshContentWidth()
+        customView?.let { applyFullscreenScale(it, customViewUrl) }
         applyTextZoomToAll(force = true)
         for ((id, wv) in webViews) {
             val url = tabUrl(id, wv) ?: wv.url
@@ -1390,6 +1392,7 @@ class BrowserController(
                 DiagLog.event("native-fullscreen", "onShowCustomView tab$tabId view=${view.javaClass.name}")
                 customView = view
                 customCallback = callback
+                customViewUrl = wv.url
                 try {
                     (view.parent as? ViewGroup)?.removeView(view)
                 } catch (_: Throwable) {
@@ -1405,7 +1408,11 @@ class BrowserController(
                 )
                 fullscreenContainer.visibility = View.VISIBLE
                 fullscreenExit.visibility = View.VISIBLE
-                // Video fullscreen uses scale 1; the cap is re-applied after teardown.
+                view.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+                    applyFullscreenScale(v, customViewUrl)
+                }
+                applyFullscreenScale(view, wv.url)
+                // The page viewport cap is re-applied after teardown.
                 applyContentWidth(wv, wv.url)
                 onNativeFullscreenChanged()
             }
@@ -1543,11 +1550,33 @@ class BrowserController(
         notifyStatus(tabId)
     }
 
+    /**
+     * Scales the native video-fullscreen view inside its black fullscreen layer. This is separate
+     * from the page viewport floor: fullscreen video is rendered in a native custom view, so the
+     * floor cannot reach its controls. The per-site fullscreen scale keeps the video and its
+     * controls smaller, while the fullscreen exit/minimize group stays on top.
+     */
+    private fun applyFullscreenScale(view: View, url: String?) {
+        val percent = SettingsStore.browserFullscreenScalePercent(service, url).coerceIn(60, 100)
+        val scale = percent / 100f
+        view.post {
+            try {
+                view.pivotX = view.width / 2f
+                view.pivotY = view.height / 2f
+                view.scaleX = scale
+                view.scaleY = scale
+            } catch (t: Throwable) {
+                CrashLogger.log(service, "BrowserController.applyFullscreenScale", t)
+            }
+        }
+    }
+
     private fun teardownFullscreen() {
         if (customView != null) DiagLog.event("native-fullscreen", "onHideCustomView/teardown")
         val cv = customView
         customView = null
         customCallback = null
+        customViewUrl = null
         if (cv != null) {
             try {
                 (cv.parent as? ViewGroup)?.removeView(cv)

@@ -519,7 +519,9 @@ class MainActivity : Activity() {
                     "Bookmark kora na thakleo shob site default 420 / 450 viewport floor e chole; " +
                     "bookmarked site er jonno ei card theke ON/OFF, Floor ar Hold control kora jay. " +
                     "Floor = je height theke scale shuru, Hold = scale chere deyar height. Default 420 / 450. " +
-                    "YouTube fullscreen-safe fixed 420 / 450 rakha hoyeche.",
+                    "Video fullscreen scale = fullscreen video o tar controls koto boro dekhabe (60–100%). " +
+                    "Default 100%, YouTube default 90%. YouTube page er viewport floor fixed 420 / 450, " +
+                    "kintu YouTube fullscreen scale alada bhabe control kora jay.",
                 12f,
                 Palette.MUTED
             ).apply { setLineSpacing(0f, 1.15f) }
@@ -739,11 +741,11 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun makeNumberInput(initial: Int): EditText {
+    private fun makeNumberInput(initial: Int, hintText: String = "420"): EditText {
         return EditText(this).apply {
             setText(initial.toString())
             setTextColor(Palette.TEXT)
-            hint = "420"
+            hint = hintText
             setHintTextColor(Palette.MUTED)
             textSize = 14f
             setSingleLine(true)
@@ -1191,52 +1193,54 @@ class MainActivity : Activity() {
         }
         for (key in keys) {
             val label = SettingsStore.siteDisplayName(key)
-            if (key == "youtube.com") {
-                addSpaced(siteTuningList, makeText(label, 14f, Palette.TEXT, bold = true), 16)
+            val isYoutube = key == "youtube.com"
+            val config = SettingsStore.siteViewport(this, key)
+                ?: SettingsStore.defaultSiteViewport(key)
+                ?: continue
+            addSpaced(siteTuningList, makeText(label, 14f, Palette.TEXT, bold = true), 16)
+            if (isYoutube) {
                 addSpaced(
                     siteTuningList,
                     makeText(
-                        "YouTube fixed 420 / 450 — fullscreen safe, alada tuning nei.",
+                        "YouTube page floor fixed 420 / 450 — fullscreen-safe. " +
+                            "Nicher scale shudhu video fullscreen video + controls er jonno.",
                         12f,
                         Palette.MUTED
                     ),
                     4
                 )
-                continue
             }
-            val config = SettingsStore.siteViewport(this, key)
-                ?: SettingsStore.defaultSiteViewport(key)
-                ?: continue
-            addSpaced(siteTuningList, makeText(label, 14f, Palette.TEXT, bold = true), 16)
-            val stateRow = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-            }
-            val stateText = makeText(
-                if (config.enabled) "ON" else "OFF",
-                13f,
-                if (config.enabled) Palette.OK else Palette.MUTED,
-                bold = true
-            )
-            stateRow.addView(
-                stateText,
-                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            )
-            val toggle = secondaryButton(if (config.enabled) "Turn OFF" else "Turn ON").apply {
-                setOnClickListener {
-                    SettingsStore.setSiteViewport(
-                        this@MainActivity,
-                        key,
-                        config.copy(enabled = !config.enabled)
-                    )
-                    FloatingController.refreshRunning(this@MainActivity)
-                    renderSiteTuning()
+            if (!isYoutube) {
+                val stateRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
                 }
+                val stateText = makeText(
+                    if (config.enabled) "ON" else "OFF",
+                    13f,
+                    if (config.enabled) Palette.OK else Palette.MUTED,
+                    bold = true
+                )
+                stateRow.addView(
+                    stateText,
+                    LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                )
+                val toggle = secondaryButton(if (config.enabled) "Turn OFF" else "Turn ON").apply {
+                    setOnClickListener {
+                        SettingsStore.setSiteViewport(
+                            this@MainActivity,
+                            key,
+                            config.copy(enabled = !config.enabled)
+                        )
+                        FloatingController.refreshRunning(this@MainActivity)
+                        renderSiteTuning()
+                    }
+                }
+                stateRow.addView(toggle)
+                addSpaced(siteTuningList, stateRow, 6)
             }
-            stateRow.addView(toggle)
-            addSpaced(siteTuningList, stateRow, 6)
 
-            if (config.enabled) {
+            if (!isYoutube && config.enabled) {
                 val fieldsRow = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
@@ -1284,6 +1288,49 @@ class MainActivity : Activity() {
                 )
                 addSpaced(siteTuningList, fieldsRow, 8)
             }
+
+            val fullscreenRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val fullscreenInput = makeNumberInput(config.fullscreenScalePct, "100")
+            fullscreenRow.addView(
+                makeText("Fullscreen %", 12f, Palette.MUTED, bold = true),
+                LinearLayout.LayoutParams(dp(92), LinearLayout.LayoutParams.WRAP_CONTENT)
+            )
+            fullscreenRow.addView(
+                fullscreenInput,
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            )
+            val saveFullscreen = secondaryButton("Save").apply {
+                setOnClickListener {
+                    val pct = fullscreenInput.text.toString().toIntOrNull()
+                        ?: config.fullscreenScalePct
+                    val saved = config.copy(fullscreenScalePct = pct).normalized()
+                    SettingsStore.setSiteViewport(this@MainActivity, key, saved)
+                    FloatingController.refreshRunning(this@MainActivity)
+                    toast("$label: fullscreen ${saved.fullscreenScalePct}% (60–100)")
+                    renderSiteTuning()
+                }
+            }
+            fullscreenRow.addView(
+                saveFullscreen,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { leftMargin = dp(8) }
+            )
+            addSpaced(siteTuningList, fullscreenRow, 8)
+            addSpaced(
+                siteTuningList,
+                makeText(
+                    "Video fullscreen view o controls er size: 100% = puro, 60% = chhoto. " +
+                        "Default 100%, YouTube default 90%.",
+                    11f,
+                    Palette.MUTED
+                ),
+                4
+            )
 
             val reset = makeText("Reset $label", 11f, Palette.MUTED, bold = true).apply {
                 gravity = Gravity.CENTER

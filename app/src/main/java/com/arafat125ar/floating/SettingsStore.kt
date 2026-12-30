@@ -131,14 +131,17 @@ object SettingsStore {
         val enabled: Boolean,
         val minCssHeightPx: Int,
         val holdCssHeightPx: Int,
-        val minCssWidthPx: Int = 0
+        val minCssWidthPx: Int = 0,
+        /** Native video-fullscreen view scale in percent (60–100). */
+        val fullscreenScalePct: Int = 100
     ) {
         fun normalized(): SiteViewportConfig {
             val minH = minCssHeightPx.coerceIn(200, 1200)
             return copy(
                 minCssHeightPx = minH,
                 holdCssHeightPx = holdCssHeightPx.coerceIn(minH, 1400),
-                minCssWidthPx = minCssWidthPx.coerceIn(0, 1600)
+                minCssWidthPx = minCssWidthPx.coerceIn(0, 1600),
+                fullscreenScalePct = fullscreenScalePct.coerceIn(60, 100)
             )
         }
     }
@@ -234,7 +237,9 @@ object SettingsStore {
         "facebook.com" to SiteViewportConfig(true, 420, 450),
         "instagram.com" to SiteViewportConfig(true, 420, 450),
         "chatgpt.com" to SiteViewportConfig(true, 420, 450),
-        "google.com" to SiteViewportConfig(true, 420, 450)
+        "google.com" to SiteViewportConfig(true, 420, 450),
+        // YouTube page floor is fixed, but its native fullscreen starts at 90% by default.
+        "youtube.com" to SiteViewportConfig(true, 420, 450, fullscreenScalePct = 90)
     )
 
     fun siteDisplayName(siteKey: String): String = when (siteKey) {
@@ -316,7 +321,8 @@ object SettingsStore {
                     enabled = obj.optBoolean("enabled", true),
                     minCssHeightPx = obj.optInt("minH", 420),
                     holdCssHeightPx = obj.optInt("holdH", 450),
-                    minCssWidthPx = obj.optInt("minW", 0)
+                    minCssWidthPx = obj.optInt("minW", 0),
+                    fullscreenScalePct = obj.optInt("fullScale", 100)
                 ).normalized()
             }
         } catch (_: Throwable) {
@@ -327,6 +333,17 @@ object SettingsStore {
 
     fun siteViewport(context: Context, siteKey: String): SiteViewportConfig? =
         readSiteViewports(context)[siteKey] ?: defaultSiteViewport(siteKey)
+
+    /**
+     * Native video-fullscreen scale for a URL's site. It is independent of the viewport floor
+     * and works for YouTube too; non-bookmarked sites keep the safe 100% default.
+     */
+    fun browserFullscreenScalePercent(context: Context, url: String?): Int {
+        val key = siteKeyForUrl(url) ?: return 100
+        val fallback = if (key == "youtube.com") 90 else 100
+        if (!bookmarkedSiteKeys(context).contains(key)) return fallback
+        return (readSiteViewports(context)[key]?.fullscreenScalePct ?: fallback).coerceIn(60, 100)
+    }
 
     fun setSiteViewport(context: Context, siteKey: String, config: SiteViewportConfig) {
         val map = readSiteViewports(context)
@@ -354,6 +371,7 @@ object SettingsStore {
                     .put("minH", config.minCssHeightPx)
                     .put("holdH", config.holdCssHeightPx)
                     .put("minW", config.minCssWidthPx)
+                    .put("fullScale", config.fullscreenScalePct)
             )
         }
         prefs(context).edit().putString(KEY_SITE_VIEWPORT, root.toString()).apply()
