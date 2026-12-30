@@ -82,6 +82,7 @@ class BrowserController(
     private var paused = false
     private var destroyed = false
     private var customView: View? = null
+    private var customViewHost: FrameLayout? = null
     private var customViewUrl: String? = null
     /** WebView -> scale currently applied by the YouTube CSS-height floor (hysteresis state). */
     private val capScale = java.util.WeakHashMap<WebView, Float>()
@@ -317,7 +318,7 @@ class BrowserController(
     /** Re-applies per-site layout and zoom after the app settings changed. */
     fun refreshSiteSettings() {
         refreshContentWidth()
-        customView?.let { applyFullscreenScale(it, customViewUrl) }
+        applyFullscreenScale(customViewUrl)
         applyTextZoomToAll(force = true)
         for ((id, wv) in webViews) {
             val url = tabUrl(id, wv) ?: wv.url
@@ -1398,20 +1399,40 @@ class BrowserController(
                 } catch (_: Throwable) {
                     // Ignore.
                 }
-                fullscreenContainer.addView(
+                // Wrap the whole custom view (video surface + its controls) in a host that can be
+                // resized as one unit. Scaling the custom view transform alone leaves
+                // SurfaceView-backed video and overlay controls out of sync on some devices.
+                val host = FrameLayout(service).apply {
+                    setBackgroundColor(android.graphics.Color.BLACK)
+                    layoutParams = FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        android.view.Gravity.CENTER
+                    )
+                }
+                host.addView(
                     view,
+                    FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.MATCH_PARENT
+                    )
+                )
+                // Index 0 keeps the movable Exit fullscreen + minimize group above the video host.
+                fullscreenContainer.addView(
+                    host,
                     0,
                     FrameLayout.LayoutParams(
                         FrameLayout.LayoutParams.MATCH_PARENT,
                         FrameLayout.LayoutParams.MATCH_PARENT
                     )
                 )
+                customViewHost = host
                 fullscreenContainer.visibility = View.VISIBLE
                 fullscreenExit.visibility = View.VISIBLE
-                view.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
-                    applyFullscreenScale(v, customViewUrl)
+                host.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                    applyFullscreenScale(customViewUrl)
                 }
-                applyFullscreenScale(view, wv.url)
+                applyFullscreenScale(wv.url)
                 // The page viewport cap is re-applied after teardown.
                 applyContentWidth(wv, wv.url)
                 onNativeFullscreenChanged()
@@ -1551,20 +1572,36 @@ class BrowserController(
     }
 
     /**
-     * Scales the native video-fullscreen view inside its black fullscreen layer. This is separate
-     * from the page viewport floor: fullscreen video is rendered in a native custom view, so the
-     * floor cannot reach its controls. The per-site fullscreen scale keeps the video and its
-     * controls smaller, while the fullscreen exit/minimize group stays on top.
+     * Resizes the native video-fullscreen host inside its black fullscreen layer. The host wraps
+     * the whole custom view, so the video surface and every overlay control (play/pause, seek,
+     * settings, captions) lay out at the same percentage and stay proportional. Layout-based
+     * sizing is used instead of a View scale transform because SurfaceView-backed video does not
+     * reliably inherit parent transforms. The fullscreen exit/minimize group stays outside the
+     * host and remains full-size and touchable.
      */
-    private fun applyFullscreenScale(view: View, url: String?) {
+    private fun applyFullscreenScale(url: String?) {
+        val host = customViewHost ?: return
+        val parent = fullscreenContainer
         val percent = SettingsStore.browserFullscreenScalePercent(service, url).coerceIn(60, 100)
-        val scale = percent / 100f
-        view.post {
+        host.post {
             try {
-                view.pivotX = view.width / 2f
-                view.pivotY = view.height / 2f
-                view.scaleX = scale
-                view.scaleY = scale
+                val pw = parent.width
+                val ph = parent.height
+                if (pw <= 0 || ph <= 0) return@post
+                val width = (pw * percent / 100f).toInt().coerceAtLeast(1)
+                val height = (ph * percent / 100f).toInt().coerceAtLeast(1)
+                val lp = host.layoutParams as? FrameLayout.LayoutParams
+                    ?: FrameLayout.LayoutParams(width, height, android.view.Gravity.CENTER)
+                if (lp.width != width || lp.height != height ||
+                    lp.gravity != android.view.Gravity.CENTER) {
+                    lp.width = width
+                    lp.height = height
+                    lp.gravity = android.view.Gravity.CENTER
+                    host.layoutParams = lp
+                }
+                // Ensure no stale transform is left from earlier versions.
+                host.scaleX = 1f
+                host.scaleY = 1f
             } catch (t: Throwable) {
                 CrashLogger.log(service, "BrowserController.applyFullscreenScale", t)
             }
@@ -1574,7 +1611,9 @@ class BrowserController(
     private fun teardownFullscreen() {
         if (customView != null) DiagLog.event("native-fullscreen", "onHideCustomView/teardown")
         val cv = customView
+        val host = customViewHost
         customView = null
+        customViewHost = null
         customCallback = null
         customViewUrl = null
         if (cv != null) {
@@ -1582,6 +1621,13 @@ class BrowserController(
                 (cv.parent as? ViewGroup)?.removeView(cv)
             } catch (t: Throwable) {
                 CrashLogger.log(service, "BrowserController.teardownFullscreen", t)
+            }
+        }
+        if (host != null) {
+            try {
+                (host.parent as? ViewGroup)?.removeView(host)
+            } catch (t: Throwable) {
+                CrashLogger.log(service, "BrowserController.teardownFullscreenHost", t)
             }
         }
         fullscreenContainer.visibility = View.GONE
