@@ -86,7 +86,9 @@ class FloatingService : Service() {
     private var translateArea: FrameLayout? = null
     private var webContainer: FrameLayout? = null
     private var fullscreenLayer: FrameLayout? = null
+    private var fullscreenControls: LinearLayout? = null
     private var fullscreenExit: TextView? = null
+    private var fullscreenMin: TextView? = null
     private var topBarRow: LinearLayout? = null
     private var modeSwitchRow: LinearLayout? = null
     private var textSizeButton: TextView? = null
@@ -417,6 +419,7 @@ class FloatingService : Service() {
         applyGeometryToParams(params, sw, sh, geometry.loadWindow(inLandscape))
         try {
             windowManager.addView(root, params)
+            refreshModeAreas()
             browser?.updateTextZoomForWidth(params.width)
             refreshTextZoomUi()
             browser?.postContentWidthRefresh()
@@ -432,7 +435,8 @@ class FloatingService : Service() {
     private fun minimizeToBubble() {
         if (minimized || rootView == null) return
         saveGeometryFromParams()
-        browser?.exitFullscreen()
+        // Native video fullscreen is kept alive while the window is in the bubble. Restoring the
+        // window then returns to the same fullscreen state with Exit fullscreen + minimize controls.
         notes?.flushPending()
         hideIme()
         val root = rootView
@@ -1073,14 +1077,23 @@ class FloatingService : Service() {
                 resize.layoutParams = lp
             }
         }
-        fullscreenExit?.let { exit ->
-            exit.textSize = ss(12f)
-            exit.setPadding(sx(10), sx(6), sx(10), sx(6))
-            (exit.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+        fullscreenControls?.let { group ->
+            val p = sx(4)
+            group.setPadding(p, p, p, p)
+            group.elevation = sx(6).toFloat()
+            (group.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
                 val m = sx(8)
                 lp.setMargins(m, m, m, m)
-                exit.layoutParams = lp
+                group.layoutParams = lp
             }
+        }
+        fullscreenExit?.let { exit ->
+            exit.textSize = ss(12f)
+            exit.setPadding(sx(9), sx(6), sx(9), sx(6))
+        }
+        fullscreenMin?.let { min ->
+            min.textSize = ss(13f)
+            min.setPadding(sx(9), sx(6), sx(9), sx(6))
         }
         browserFullscreenBar?.let { bar ->
             val p = sx(4)
@@ -1274,8 +1287,11 @@ class FloatingService : Service() {
         browserStatusDetail?.setTextColor(Palette.MUTED)
         browserStatusRetry?.background = roundedBg(Palette.ACCENT, 8f)
         browserStatusRetry?.setTextColor(Color.WHITE)
+        fullscreenControls?.background = roundedBg(Palette.OVERLAY_BAR, 12f, Palette.STROKE, 1f)
         fullscreenExit?.setTextColor(Color.WHITE)
-        fullscreenExit?.background = roundedBg(0xCC000000.toInt(), 10f, 0x66FFFFFF, 1f)
+        fullscreenExit?.background = roundedBg(Palette.ACCENT, 8f)
+        fullscreenMin?.setTextColor(0xFF1B1B1B.toInt())
+        fullscreenMin?.background = roundedBg(0xFFFFC107.toInt(), 8f)
         browserFullscreenBar?.background = roundedBg(Palette.OVERLAY_BAR, 12f, Palette.STROKE, 1f)
         browserFullscreenClose?.setTextColor(Color.WHITE)
         browserFullscreenClose?.background = roundedBg(0xFFE53935.toInt(), 8f)
@@ -1717,16 +1733,46 @@ class FloatingService : Service() {
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
         )
+        // Exit-fullscreen and window-minimize live in one movable group while video fullscreen
+        // is active, so both controls stay together and can still be dragged as before.
+        val fullscreenActions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+            background = roundedBg(Palette.OVERLAY_BAR, 12f, Palette.STROKE, 1f)
+            elevation = dpF(6f)
+            visibility = View.GONE
+            isClickable = true
+        }
         val exit = makeText("Exit fullscreen", 12f, Color.WHITE, bold = true).apply {
             gravity = Gravity.CENTER
-            background = roundedBg(0xCC000000.toInt(), 10f, 0x66FFFFFF, 1f)
-            setPadding(dp(10), dp(6), dp(10), dp(6))
+            background = roundedBg(Palette.ACCENT, 8f)
+            setPadding(dp(9), dp(6), dp(9), dp(6))
             visibility = View.GONE
             contentDescription = "Exit fullscreen video"
+            isClickable = true
+            isFocusable = true
             setOnClickListener { browser?.exitFullscreen() }
         }
+        val videoMin = makeText("—", 13f, 0xFF1B1B1B.toInt(), bold = true).apply {
+            gravity = Gravity.CENTER
+            background = roundedBg(0xFFFFC107.toInt(), 8f)
+            setPadding(dp(9), dp(6), dp(9), dp(6))
+            contentDescription = "Minimize to bubble"
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { minimizeToBubble() }
+        }
+        fullscreenActions.addView(exit, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { setMargins(dp(2), 0, dp(2), 0) })
+        fullscreenActions.addView(videoMin, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { setMargins(dp(2), 0, dp(2), 0) })
         full.addView(
-            exit,
+            fullscreenActions,
             FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT,
@@ -1734,9 +1780,15 @@ class FloatingService : Service() {
             ).apply { setMargins(dp(8), dp(8), dp(8), dp(8)) }
         )
         fullscreenLayer = full
+        fullscreenControls = fullscreenActions
         fullscreenExit = exit
-        // Hold the video exit button to move it within the fullscreen layer.
-        attachMoveWithinWindow(exit, full)
+        fullscreenMin = videoMin
+        // Hold anywhere on the video controls group to move it within the fullscreen layer.
+        attachMoveWithinWindow(
+            fullscreenActions,
+            full,
+            listOf(fullscreenActions, exit, videoMin)
+        )
 
         // Window move/resize controls stay available above both fullscreen layers. Their
         // positions are pinned to the window corners (not draggable) and match normal mode.
@@ -1918,6 +1970,8 @@ class FloatingService : Service() {
         translateArea?.visibility = if (mode == Mode.TRANSLATE) View.VISIBLE else View.GONE
         topBarRow?.visibility = if (immersive) View.GONE else View.VISIBLE
         resizeHandleView?.visibility = if (immersive) View.GONE else View.VISIBLE
+        val videoFullscreen = browserMode && browser?.isFullscreen == true
+        fullscreenControls?.visibility = if (videoFullscreen) View.VISIBLE else View.GONE
         fullscreenDragHandle?.visibility = if (showFullscreenWindowControls) View.VISIBLE else View.GONE
         fullscreenResizeHandle?.visibility = if (showFullscreenWindowControls) View.VISIBLE else View.GONE
         toolbarRow?.visibility = if (browserMode && !browserFullscreenMode) View.VISIBLE else View.GONE
