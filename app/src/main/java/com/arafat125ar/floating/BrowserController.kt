@@ -1204,7 +1204,7 @@ class BrowserController(
         val wv = DiagWebView(WebAppearance.themedContext(service, Palette.isDark)).apply {
             diagLabel = "tab$tabId"
         }
-        wv.addJavascriptInterface(DiagBridge("tab$tabId"), "__floatingDiagLog")
+        wv.addJavascriptInterface(DiagBridge(service, "tab$tabId"), "__floatingDiagLog")
         wv.addJavascriptInterface(YoutubeSpeedBridge(tabId), "__floatingYoutubeBridge")
         DiagLog.event("webview-create", "tab$tabId url=${tab.url}")
         wv.layoutParams = FrameLayout.LayoutParams(
@@ -1402,10 +1402,9 @@ class BrowserController(
                 } catch (_: Throwable) {
                     // Ignore.
                 }
-                // The native fullscreen view stays full-size. The page's fullscreen DOM element
-                // is scaled proportionally with a CSS transform (see FullscreenScale), which
-                // scales video frames, HTML/native controls, YouTube overlays and captions as one
-                // composed unit while touch input follows the same transform.
+                // The native fullscreen view and the <video> stay full-size. Only the page's
+                // fullscreen control/caption overlay containers are scaled (see FullscreenScale),
+                // so video keeps its rect while controls/captions shrink proportionally.
                 // Index 0 keeps the movable Exit fullscreen + minimize group above the video.
                 fullscreenContainer.addView(
                     view,
@@ -1576,9 +1575,9 @@ class BrowserController(
     }
 
     /**
-     * Applies the per-site Fullscreen % to the page's active fullscreen element. The native
-     * fullscreen view stays full-size; scaling happens inside the page so video and all controls
-     * shrink together. The Exit/minimize overlay lives outside the page and stays unscaled.
+     * Applies the per-site Fullscreen % to the page's control/caption overlay containers. The
+     * video element and the fullscreen root are never scaled; the Exit/minimize overlay lives
+     * outside the page and stays unscaled.
      */
     private fun applyFullscreenScale(url: String?) {
         val wv = customViewWebView ?: return
@@ -1618,6 +1617,13 @@ class BrowserController(
         customViewWebView = null
         customCallback = null
         customViewUrl = null
+        val finishDiag = Runnable {
+            try {
+                FullscreenDiag.finish(service)
+            } catch (t: Throwable) {
+                CrashLogger.log(service, "BrowserController.teardownFullscreenDiag", t)
+            }
+        }
         try {
             FullscreenScale.clear(wv) { result ->
                 try {
@@ -1625,15 +1631,12 @@ class BrowserController(
                 } catch (t: Throwable) {
                     CrashLogger.log(service, "BrowserController.fullscreenDiagClear", t)
                 }
+                finishDiag.run()
             }
         } catch (t: Throwable) {
             CrashLogger.log(service, "BrowserController.teardownFullscreenScale", t)
         }
-        try {
-            FullscreenDiag.finish(service)
-        } catch (t: Throwable) {
-            CrashLogger.log(service, "BrowserController.teardownFullscreenDiag", t)
-        }
+        service.mainHandler.postDelayed(finishDiag, 600)
         if (cv != null) {
             try {
                 (cv.parent as? ViewGroup)?.removeView(cv)

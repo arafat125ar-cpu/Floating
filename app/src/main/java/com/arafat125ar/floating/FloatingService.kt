@@ -6,6 +6,8 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.BroadcastReceiver
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
@@ -120,6 +122,7 @@ class FloatingService : Service() {
     private var resizeHandleView: TextView? = null
     private var fullscreenDragHandle: TextView? = null
     private var fullscreenResizeHandle: TextView? = null
+    private var fullscreenDebugBadge: TextView? = null
     private var resizeModeButton: TextView? = null
     private var statusBoxView: LinearLayout? = null
     private var lastStatusTabId = -1L
@@ -168,6 +171,9 @@ class FloatingService : Service() {
         setupDisplayListener()
         registerScreenReceiver()
         registerAudioDiagnostics()
+        FullscreenDiag.onUpdate = { text ->
+            mainHandler.post { updateFullscreenDebugBadge(text) }
+        }
 
         if (!Settings.canDrawOverlays(this)) {
             CrashLogger.log(
@@ -227,6 +233,7 @@ class FloatingService : Service() {
     }
 
     override fun onDestroy() {
+        FullscreenDiag.onUpdate = null
         isProcessRunning = false
         try {
             notes?.destroy()
@@ -1789,6 +1796,30 @@ class FloatingService : Service() {
             full,
             listOf(fullscreenActions, exit, videoMin)
         )
+        // In-app fullscreen debug badge (native, unscaled). Shows the latest DOM/control/video
+        // diagnostics; tap copies the full log. Hidden when not in video fullscreen.
+        val fsBadge = makeText("FS debug", 8.5f, Color.WHITE).apply {
+            setBackgroundColor(0x99000000.toInt())
+            setPadding(dp(5), dp(3), dp(5), dp(3))
+            setMaxWidth(dp(190))
+            setLineSpacing(0f, 1.1f)
+            visibility = View.GONE
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { copyFullscreenDebugLog() }
+        }
+        full.addView(
+            fsBadge,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.START
+            ).apply {
+                topMargin = dp(38)
+                leftMargin = dp(4)
+            }
+        )
+        fullscreenDebugBadge = fsBadge
 
         // Window move/resize controls stay available above both fullscreen layers. Their
         // positions are pinned to the window corners (not draggable) and match normal mode.
@@ -1961,6 +1992,27 @@ class FloatingService : Service() {
         }
     }
 
+    private fun updateFullscreenDebugBadge(log: String) {
+        val badge = fullscreenDebugBadge ?: return
+        val compact = FullscreenDiag.compact(log)
+        badge.text = if (compact.isBlank()) "FS debug: no log" else compact
+    }
+
+    private fun copyFullscreenDebugLog() {
+        val log = FullscreenDiag.read(this)
+        if (log.isBlank()) {
+            showToast("Kono fullscreen log nei")
+            return
+        }
+        try {
+            val clipboard = getSystemService(ClipboardManager::class.java)
+            clipboard.setPrimaryClip(ClipData.newPlainText("Floating fullscreen log", log))
+            showToast("Fullscreen log copy hoyeche (${log.length} chars)")
+        } catch (_: Throwable) {
+            showToast("Fullscreen log copy kora jayni")
+        }
+    }
+
     private fun refreshModeAreas() {
         val browserMode = mode == Mode.BROWSER
         val immersive = browserMode && browserFullscreenMode
@@ -1972,6 +2024,13 @@ class FloatingService : Service() {
         resizeHandleView?.visibility = if (immersive) View.GONE else View.VISIBLE
         val videoFullscreen = browserMode && browser?.isFullscreen == true
         fullscreenControls?.visibility = if (videoFullscreen) View.VISIBLE else View.GONE
+        fullscreenDebugBadge?.visibility = if (videoFullscreen) View.VISIBLE else View.GONE
+        if (videoFullscreen) {
+            val badge = fullscreenDebugBadge
+            if (badge != null && badge.text.isNullOrBlank()) {
+                updateFullscreenDebugBadge(FullscreenDiag.read(this))
+            }
+        }
         fullscreenDragHandle?.visibility = if (showFullscreenWindowControls) View.VISIBLE else View.GONE
         fullscreenResizeHandle?.visibility = if (showFullscreenWindowControls) View.VISIBLE else View.GONE
         toolbarRow?.visibility = if (browserMode && !browserFullscreenMode) View.VISIBLE else View.GONE

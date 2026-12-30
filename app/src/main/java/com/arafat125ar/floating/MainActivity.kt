@@ -717,7 +717,7 @@ class MainActivity : Activity() {
         addSpaced(
             crashCard,
             makeText(
-                "Fullscreen % test er por ei log copy kore pathan. Log e app build, WebView version, host, % ar element/rect thake — full URL nei.",
+                "Fullscreen % test er por ei log copy kore pathan (fullscreen badge tap korleo copy hoy). Log e app build, WebView version, host, fullscreen DOM/video/control rects thake — full URL nei.",
                 11f,
                 Palette.MUTED
             ).apply { setLineSpacing(0f, 1.15f) },
@@ -1216,7 +1216,7 @@ class MainActivity : Activity() {
                     siteTuningList,
                     makeText(
                         "YouTube page floor fixed 420 / 450 — fullscreen-safe. " +
-                            "Nicher scale shudhu video fullscreen video + controls er jonno.",
+                            "Nicher scale shudhu fullscreen controls/captions er jonno — video full-size thake.",
                         12f,
                         Palette.MUTED
                     ),
@@ -1337,8 +1337,8 @@ class MainActivity : Activity() {
             addSpaced(
                 siteTuningList,
                 makeText(
-                    "Video fullscreen view o controls er size: 100% = puro, 60% = chhoto. " +
-                        "Default 100%, YouTube default 90%.",
+                    "Fullscreen controls/captions er size: 100% = normal, 60% = chhoto. " +
+                        "Video full size thake. Default 100%, YouTube default 90%.",
                     11f,
                     Palette.MUTED
                 ),

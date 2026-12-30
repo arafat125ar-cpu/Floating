@@ -14,11 +14,18 @@ import java.util.Locale
 object FullscreenDiag {
     private const val PREFS = "floating_fullscreen_diag"
     private const val KEY_LAST = "last_session"
-    private const val MAX_CHARS = 16000
+    private const val MAX_CHARS = 40000
 
     private val stampFormat = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
     private val buffer = StringBuilder()
     private var active = false
+
+    /** Latest log text pushed to the in-app fullscreen debug badge. */
+    @Volatile
+    var onUpdate: ((String) -> Unit)? = null
+
+    @Synchronized
+    fun isActive(): Boolean = active
 
     @Synchronized
     fun begin(context: Context, host: String?, savedPct: Int?, appliedPct: Int) {
@@ -37,6 +44,7 @@ object FullscreenDiag {
         append("appliedPct=$appliedPct")
         append("script=requested")
         persist(context)
+        notifyUpdate()
     }
 
     @Synchronized
@@ -47,6 +55,7 @@ object FullscreenDiag {
         }
         append(message ?: "")
         persist(context)
+        notifyUpdate()
     }
 
     @Synchronized
@@ -55,6 +64,7 @@ object FullscreenDiag {
         append("session=exit")
         active = false
         persist(context)
+        notifyUpdate()
     }
 
     @Synchronized
@@ -78,6 +88,34 @@ object FullscreenDiag {
         } catch (_: Throwable) {
             // Ignore.
         }
+        notifyUpdate()
+    }
+
+    private fun notifyUpdate() {
+        val cb = onUpdate ?: return
+        try {
+            cb(buffer.toString())
+        } catch (_: Throwable) {
+            // Ignore badge failures.
+        }
+    }
+
+    /** Compact badge text: only the key fullscreen lines, always ending with the newest ones. */
+    fun compact(text: String): String {
+        if (text.isBlank()) return ""
+        val keys = listOf(
+            "fsSource", "fsCalls", "fsRoot ", "fsRootParent", "fsRootChildren",
+            "fsCandidateRoot", "largestVideo", "fsTargetsFound", "target selector=",
+            "sampleButton", "videoGuard", "script=", "session=exit", "sessionClear"
+        )
+        val picked = ArrayList<String>()
+        for (line in text.lineSequence()) {
+            if (keys.any { line.contains(it) }) picked.add(line)
+        }
+        val tail = picked.takeLast(7)
+        var out = tail.joinToString("\n")
+        if (out.length > 900) out = out.takeLast(900)
+        return if (out.isBlank()) text.takeLast(700) else out
     }
 
     private fun append(message: String) {
