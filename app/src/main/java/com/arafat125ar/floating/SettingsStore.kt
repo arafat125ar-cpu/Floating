@@ -60,6 +60,7 @@ object SettingsStore {
     private const val KEY_HOME_MIGRATED = "home_migrated_v2"
     private const val KEY_ZOOM_SAFE_MIGRATED = "zoom_safe_v3"
     private const val KEY_GOOGLE_BOOKMARK_MIGRATED = "google_bookmark_v1"
+    private const val KEY_FULLSCREEN_SCALE_REVERTED = "fullscreen_scale_reverted_v1"
     private const val OLD_DEFAULT_HOME = "https://www.youtube.com/"
 
     // Empty homepage means the built-in floating bookmark homepage.
@@ -124,6 +125,50 @@ object SettingsStore {
             }
         }
         edit.apply()
+    }
+
+    /**
+     * One-time cleanup for the removed Build 48-53 Fullscreen % feature. Earlier builds stored a
+     * per-site "fullScale" field inside site_viewport_json plus a fullscreen diagnostic session.
+     * Remove only those keys; keep each site's enabled/minH/holdH/minW values untouched.
+     */
+    fun migrateRemoveFullscreenScale(context: Context) {
+        val p = prefs(context)
+        if (p.getBoolean(KEY_FULLSCREEN_SCALE_REVERTED, false)) return
+        val edit = p.edit().putBoolean(KEY_FULLSCREEN_SCALE_REVERTED, true)
+        val raw = p.getString(KEY_SITE_VIEWPORT, null)
+        if (!raw.isNullOrBlank()) {
+            try {
+                val root = org.json.JSONObject(raw)
+                val keys = root.keys()
+                var changed = false
+                while (keys.hasNext()) {
+                    val obj = root.optJSONObject(keys.next()) ?: continue
+                    for (legacyKey in listOf(
+                        "fullScale",
+                        "fullscreenScalePct",
+                        "fullscreenPercent",
+                        "savedPct"
+                    )) {
+                        if (obj.has(legacyKey)) {
+                            obj.remove(legacyKey)
+                            changed = true
+                        }
+                    }
+                }
+                if (changed) edit.putString(KEY_SITE_VIEWPORT, root.toString())
+            } catch (_: Throwable) {
+                // Corrupt or unreadable JSON: leave prefs alone; cleanup is best-effort.
+            }
+        }
+        edit.apply()
+        try {
+            // Diagnostic log file written only by the removed fullscreen feature.
+            context.getSharedPreferences("floating_fullscreen_diag", Context.MODE_PRIVATE)
+                .edit().clear().apply()
+        } catch (_: Throwable) {
+            // Ignore. Harmless if the old debug file remains.
+        }
     }
 
     /** Per-site CSS viewport floor: the page sees a larger viewport, the WebView is scaled down. */

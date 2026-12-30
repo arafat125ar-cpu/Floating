@@ -8,6 +8,7 @@ class FloatingApp : Application() {
         CrashLogger.install(this)
         SettingsStore.migrateHomepage(this)
         SettingsStore.migrateDefaultBookmarks(this)
+        SettingsStore.migrateRemoveFullscreenScale(this)
         FloatingController.reconcile(this)
     }
 }
