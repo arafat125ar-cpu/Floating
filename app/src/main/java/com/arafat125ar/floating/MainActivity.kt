@@ -690,6 +690,9 @@ class MainActivity : Activity() {
         val crashCopy = secondaryButton("Copy crash log").apply {
             setOnClickListener { copyCrashLog() }
         }
+        val fsDiagBtn = secondaryButton("Copy fullscreen log").apply {
+            setOnClickListener { copyFullscreenLog() }
+        }
         val crashClear = secondaryButton("Clear log").apply {
             setOnClickListener {
                 CrashLogger.clear(this@MainActivity)
@@ -704,12 +707,22 @@ class MainActivity : Activity() {
             }
         )
         crashButtons.addView(
-            crashClear,
+            fsDiagBtn,
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                 setMargins(dp(4), 0, 0, 0)
             }
         )
         addSpaced(crashCard, crashButtons, 10)
+        addSpaced(crashCard, crashClear, 6)
+        addSpaced(
+            crashCard,
+            makeText(
+                "Fullscreen % test er por ei log copy kore pathan. Log e app build, WebView version, host, % ar element/rect thake — full URL nei.",
+                11f,
+                Palette.MUTED
+            ).apply { setLineSpacing(0f, 1.15f) },
+            4
+        )
 
         // Footer.
         val versionText = try {
@@ -1374,6 +1387,23 @@ class MainActivity : Activity() {
             toast(if (log.isBlank()) "Kono crash log nei — empty message copy hoyeche" else "Crash log copy hoyeche")
         } catch (_: Throwable) {
             toast("Crash log copy kora jayni")
+        }
+    }
+
+    private fun copyFullscreenLog() {
+        val log = FullscreenDiag.read(this)
+        if (log.isBlank()) {
+            toast("Kono fullscreen log nei — age video fullscreen kore test korun")
+            return
+        }
+        try {
+            val clipboard = getSystemService(ClipboardManager::class.java)
+            clipboard.setPrimaryClip(
+                ClipData.newPlainText("Floating fullscreen log", log)
+            )
+            toast("Fullscreen log copy hoyeche (${log.length} chars)")
+        } catch (_: Throwable) {
+            toast("Fullscreen log copy kora jayni")
         }
     }
 

@@ -277,6 +277,10 @@ object SettingsStore {
         }
     }
 
+    /** Fullscreen % default for a host when no explicit user value is saved. */
+    fun defaultFullscreenScalePct(siteKey: String): Int =
+        if (siteKey == "youtube.com") 90 else 100
+
     /** Default tuning for any bookmarked site: enabled, 420 / 450. */
     fun defaultSiteViewport(siteKey: String): SiteViewportConfig? =
         if (siteKey.isBlank()) null
@@ -322,7 +326,12 @@ object SettingsStore {
                     minCssHeightPx = obj.optInt("minH", 420),
                     holdCssHeightPx = obj.optInt("holdH", 450),
                     minCssWidthPx = obj.optInt("minW", 0),
-                    fullscreenScalePct = obj.optInt("fullScale", 100)
+                    // A saved site entry written before Build 48 has no "fullScale" key. Use
+                    // that host's default (YouTube 90, others 100) instead of forcing 100.
+                    fullscreenScalePct = obj.optInt(
+                        "fullScale",
+                        defaultFullscreenScalePct(key)
+                    )
                 ).normalized()
             }
         } catch (_: Throwable) {
@@ -340,9 +349,23 @@ object SettingsStore {
      */
     fun browserFullscreenScalePercent(context: Context, url: String?): Int {
         val key = siteKeyForUrl(url) ?: return 100
-        val fallback = if (key == "youtube.com") 90 else 100
+        val fallback = defaultFullscreenScalePct(key)
         if (!bookmarkedSiteKeys(context).contains(key)) return fallback
         return (readSiteViewports(context)[key]?.fullscreenScalePct ?: fallback).coerceIn(60, 100)
+    }
+
+    /** Explicit saved Fullscreen % for a bookmarked site, or null when the host default is used. */
+    fun savedFullscreenScalePercent(context: Context, url: String?): Int? {
+        val key = siteKeyForUrl(url) ?: return null
+        if (!bookmarkedSiteKeys(context).contains(key)) return null
+        val raw = prefs(context).getString(KEY_SITE_VIEWPORT, null) ?: return null
+        return try {
+            val obj = org.json.JSONObject(raw).optJSONObject(key) ?: return null
+            if (!obj.has("fullScale")) return null
+            obj.optInt("fullScale", defaultFullscreenScalePct(key)).coerceIn(60, 100)
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     fun setSiteViewport(context: Context, siteKey: String, config: SiteViewportConfig) {

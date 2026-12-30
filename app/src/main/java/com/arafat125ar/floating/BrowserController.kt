@@ -1417,6 +1417,7 @@ class BrowserController(
                 )
                 fullscreenContainer.visibility = View.VISIBLE
                 fullscreenExit.visibility = View.VISIBLE
+                startFullscreenDiagnostics(wv.url)
                 applyFullscreenScale(wv.url)
                 // The page viewport cap is re-applied after teardown.
                 applyContentWidth(wv, wv.url)
@@ -1557,6 +1558,23 @@ class BrowserController(
         notifyStatus(tabId)
     }
 
+    /** Starts a fresh log for this fullscreen session (host only; never a full URL). */
+    private fun startFullscreenDiagnostics(url: String?) {
+        val host = try {
+            Uri.parse(url ?: "").host
+        } catch (_: Throwable) {
+            null
+        }
+        val pct = SettingsStore.browserFullscreenScalePercent(service, url).coerceIn(60, 100)
+        val savedPct = SettingsStore.savedFullscreenScalePercent(service, url)
+        try {
+            FullscreenDiag.begin(service, host, savedPct, pct)
+            DiagLog.event("native-fullscreen", "show host=${host ?: "?"} pct=$pct")
+        } catch (t: Throwable) {
+            CrashLogger.log(service, "BrowserController.startFullscreenDiagnostics", t)
+        }
+    }
+
     /**
      * Applies the per-site Fullscreen % to the page's active fullscreen element. The native
      * fullscreen view stays full-size; scaling happens inside the page so video and all controls
@@ -1565,7 +1583,31 @@ class BrowserController(
     private fun applyFullscreenScale(url: String?) {
         val wv = customViewWebView ?: return
         val percent = SettingsStore.browserFullscreenScalePercent(service, url).coerceIn(60, 100)
-        FullscreenScale.apply(wv, percent)
+        FullscreenScale.apply(wv, percent) { result ->
+            try {
+                val text = result ?: "null"
+                val failed = result == null ||
+                    text.contains("api-missing") || text.contains("error:")
+                FullscreenDiag.line(
+                    service,
+                    "script=${if (failed) "failed" else "ran"} pct=$percent result=$text"
+                )
+            } catch (t: Throwable) {
+                CrashLogger.log(service, "BrowserController.fullscreenDiagResult", t)
+            }
+        }
+        // The fullscreen DOM element can be attached a few frames after onShowCustomView. Probe
+        // again so the last-session log records the settled element/style/rect.
+        service.mainHandler.postDelayed({
+            if (customView == null || customViewWebView !== wv) return@postDelayed
+            FullscreenScale.probe(wv, percent) { result ->
+                try {
+                    FullscreenDiag.line(service, "probe pct=$percent result=${result ?: "null"}")
+                } catch (t: Throwable) {
+                    CrashLogger.log(service, "BrowserController.fullscreenDiagProbe", t)
+                }
+            }
+        }, 900)
     }
 
     private fun teardownFullscreen() {
@@ -1577,9 +1619,20 @@ class BrowserController(
         customCallback = null
         customViewUrl = null
         try {
-            FullscreenScale.clear(wv)
+            FullscreenScale.clear(wv) { result ->
+                try {
+                    FullscreenDiag.line(service, "clear result=${result ?: "null"}")
+                } catch (t: Throwable) {
+                    CrashLogger.log(service, "BrowserController.fullscreenDiagClear", t)
+                }
+            }
         } catch (t: Throwable) {
             CrashLogger.log(service, "BrowserController.teardownFullscreenScale", t)
+        }
+        try {
+            FullscreenDiag.finish(service)
+        } catch (t: Throwable) {
+            CrashLogger.log(service, "BrowserController.teardownFullscreenDiag", t)
         }
         if (cv != null) {
             try {
