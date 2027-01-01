@@ -1,9 +1,10 @@
-# Release signing (intentionally stored in this public repo)
+# Release signing
 
-This project follows the owner's instruction that the signing key and its passwords live inside the public repository so no GitHub Secrets or manual key setup are needed.
+Release signing uses GitHub Actions repository secrets:
 
-- `signing/signing.properties` holds the alias and passwords.
-- `signing/release.keystore` is generated once by the GitHub Actions workflow (`.github/workflows/android.yml`) using `keytool` and committed back to `main`.
-- Every later release reuses the same keystore so APK updates install over older versions (as long as `versionCode` increases, which the workflow does via `github.run_number`).
+- `KEYSTORE_BASE64` — base64-encoded release keystore (single line, no line breaks).
+- `KEY_PASSWORD` — password used for both the keystore and its private key.
 
-**Security warning:** anyone with access to this repository can read the private key and sign APKs that look like they come from this app. This is a deliberate trade-off requested for a personal sideloaded app. Do not reuse this key for anything else.
+The workflow (`.github/workflows/android.yml`) decodes the keystore into `$RUNNER_TEMP/release.keystore`, derives the single key alias with `keytool`, and generates `signing/signing.properties` only for that build. Both temporary signing files are deleted in an `if: always()` cleanup step. Never commit the keystore, `signing/signing.properties`, or passwords to the repository.
+
+**Signing key change:** from Build 59 onward, releases use the new key. The old committed key is retired/compromised. Existing users must uninstall the old app before installing a new build because the signature changed; app data will be lost. The old key remains in old git history because history was not rewritten automatically; purging that history is a separate follow-up.
