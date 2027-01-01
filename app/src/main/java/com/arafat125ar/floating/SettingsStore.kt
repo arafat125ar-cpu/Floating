@@ -57,6 +57,9 @@ object SettingsStore {
     private const val KEY_YT_DEFAULT_QUALITY = "yt_default_quality"
     private const val KEY_YT_DEFAULT_CAPTIONS = "yt_default_captions"
     private const val KEY_YT_DEFAULT_AUTOPLAY = "yt_default_autoplay"
+    private const val KEY_BUBBLE_SIZE = "bubble_size_dp"
+    private const val KEY_BUBBLE_OPACITY = "bubble_opacity_pct"
+    private const val KEY_BUBBLE_LABEL = "bubble_label"
     private const val KEY_HOME_MIGRATED = "home_migrated_v2"
     private const val KEY_ZOOM_SAFE_MIGRATED = "zoom_safe_v3"
     private const val KEY_GOOGLE_BOOKMARK_MIGRATED = "google_bookmark_v1"
@@ -73,6 +76,14 @@ object SettingsStore {
     const val EFFECTIVE_TEXT_ZOOM_MAX = 500
     const val TEXT_ZOOM_STEP_MIN = 1
     const val TEXT_ZOOM_STEP_MAX = 50
+    const val BUBBLE_SIZE_MIN = 40
+    const val BUBBLE_SIZE_MAX = 96
+    const val BUBBLE_SIZE_DEFAULT = 58
+    const val BUBBLE_OPACITY_MIN = 30
+    const val BUBBLE_OPACITY_MAX = 100
+    const val BUBBLE_OPACITY_DEFAULT = 100
+    const val BUBBLE_LABEL_DEFAULT = "F"
+    const val BUBBLE_LABEL_MAX_CHARS = 2
     const val DEFAULT_SOURCE_LANG = "auto"
     const val DEFAULT_TARGET_LANG = "bn"
     const val THEME_SYSTEM = "system"
@@ -186,6 +197,50 @@ object SettingsStore {
                 minCssWidthPx = minCssWidthPx.coerceIn(0, 1600)
             )
         }
+    }
+
+    /** Appearance of the round F bubble shown after minimizing the floating window. */
+    data class BubbleAppearance(
+        val sizeDp: Int = BUBBLE_SIZE_DEFAULT,
+        val opacityPct: Int = BUBBLE_OPACITY_DEFAULT,
+        val label: String = BUBBLE_LABEL_DEFAULT
+    ) {
+        fun normalized(): BubbleAppearance {
+            val cleanLabel = label.trim()
+                .ifEmpty { BUBBLE_LABEL_DEFAULT }
+                .take(BUBBLE_LABEL_MAX_CHARS)
+            return copy(
+                sizeDp = sizeDp.coerceIn(BUBBLE_SIZE_MIN, BUBBLE_SIZE_MAX),
+                opacityPct = opacityPct.coerceIn(BUBBLE_OPACITY_MIN, BUBBLE_OPACITY_MAX),
+                label = cleanLabel
+            )
+        }
+    }
+
+    fun bubbleAppearance(context: Context): BubbleAppearance {
+        val p = prefs(context)
+        return BubbleAppearance(
+            sizeDp = p.getInt(KEY_BUBBLE_SIZE, BUBBLE_SIZE_DEFAULT),
+            opacityPct = p.getInt(KEY_BUBBLE_OPACITY, BUBBLE_OPACITY_DEFAULT),
+            label = p.getString(KEY_BUBBLE_LABEL, null) ?: BUBBLE_LABEL_DEFAULT
+        ).normalized()
+    }
+
+    fun setBubbleAppearance(context: Context, appearance: BubbleAppearance) {
+        val value = appearance.normalized()
+        prefs(context).edit()
+            .putInt(KEY_BUBBLE_SIZE, value.sizeDp)
+            .putInt(KEY_BUBBLE_OPACITY, value.opacityPct)
+            .putString(KEY_BUBBLE_LABEL, value.label)
+            .apply()
+    }
+
+    fun resetBubbleAppearance(context: Context) {
+        prefs(context).edit()
+            .remove(KEY_BUBBLE_SIZE)
+            .remove(KEY_BUBBLE_OPACITY)
+            .remove(KEY_BUBBLE_LABEL)
+            .apply()
     }
 
     /** Per-site text/element zoom bases. UI zoom stays global-only. */

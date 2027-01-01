@@ -134,6 +134,23 @@ fun Context.roundedBg(
     }
 }
 
+/** Bubble label size follows the configured bubble diameter. */
+fun bubbleTextSizeSp(sizeDp: Int, label: String): Float {
+    val base = (sizeDp * 0.38f).coerceIn(14f, 34f)
+    return if (label.length > 1) base * 0.78f else base
+}
+
+/** Shared round F-bubble background so the live bubble and the settings preview match. */
+fun Context.bubbleBackground(): GradientDrawable {
+    return GradientDrawable(
+        GradientDrawable.Orientation.TL_BR,
+        intArrayOf(Palette.MINT, Palette.ACCENT)
+    ).apply {
+        shape = GradientDrawable.OVAL
+        setStroke(dp(2), 0x88FFFFFF.toInt())
+    }
+}
+
 fun Context.makeText(
     text: String,
     sizeSp: Float = 14f,

@@ -456,21 +456,17 @@ class FloatingService : Service() {
 
     private fun showBubble() {
         if (bubbleView != null) return
-        val size = dp(58)
+        val appearance = SettingsStore.bubbleAppearance(this)
+        val size = dp(appearance.sizeDp)
         val (sw, sh) = screenSize()
         val bubble = TextView(this).apply {
-            text = "F"
+            text = appearance.label
             gravity = Gravity.CENTER
-            textSize = 22f
+            textSize = bubbleTextSizeSp(appearance.sizeDp, appearance.label)
+            alpha = appearance.opacityPct / 100f
             setTextColor(Color.WHITE)
             setTypeface(typeface, Typeface.BOLD)
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Palette.MINT, Palette.ACCENT)
-            ).apply {
-                shape = GradientDrawable.OVAL
-                setStroke(dp(2), 0x88FFFFFF.toInt())
-            }
+            background = bubbleBackground()
             elevation = dpF(8f)
             contentDescription = "Restore Floating window"
             isClickable = true
@@ -509,6 +505,37 @@ class FloatingService : Service() {
             windowManager.removeView(bubble)
         } catch (_: Throwable) {
             // Ignore.
+        }
+    }
+
+    /** Applies saved size/opacity/label to an already visible minimized bubble. */
+    private fun refreshBubbleAppearance() {
+        val bubble = bubbleView ?: return
+        val params = bubbleParams ?: return
+        val appearance = SettingsStore.bubbleAppearance(this)
+        val size = dp(appearance.sizeDp).coerceAtLeast(1)
+        val (sw, sh) = screenSize()
+        val centerX = params.x + params.width / 2
+        val centerY = params.y + params.height / 2
+        params.width = size
+        params.height = size
+        params.x = (centerX - size / 2).coerceIn(0, (sw - size).coerceAtLeast(0))
+        params.y = (centerY - size / 2).coerceIn(0, (sh - size).coerceAtLeast(0))
+        bubble.text = appearance.label
+        bubble.textSize = bubbleTextSizeSp(appearance.sizeDp, appearance.label)
+        bubble.alpha = appearance.opacityPct / 100f
+        bubble.background = bubbleBackground()
+        try {
+            windowManager.updateViewLayout(bubble, params)
+            val spanX = (sw - size).coerceAtLeast(1)
+            val spanY = (sh - size).coerceAtLeast(1)
+            geometry.saveBubble(
+                inLandscape,
+                params.x.toFloat() / spanX,
+                params.y.toFloat() / spanY
+            )
+        } catch (t: Throwable) {
+            CrashLogger.log(this, "FloatingService.refreshBubbleAppearance", t)
         }
     }
 
@@ -1258,6 +1285,7 @@ class FloatingService : Service() {
         browser?.refreshHomePages()
         browser?.refreshSiteSettings()
         refreshTextZoomUi()
+        refreshBubbleAppearance()
         translate?.refreshLanguages()
     }
 
@@ -1306,13 +1334,7 @@ class FloatingService : Service() {
         translate?.refreshTheme()
         browser?.refreshTheme()
         refreshTextZoomUi()
-        bubbleView?.background = GradientDrawable(
-            GradientDrawable.Orientation.TL_BR,
-            intArrayOf(Palette.MINT, Palette.ACCENT)
-        ).apply {
-            shape = GradientDrawable.OVAL
-            setStroke(dp(2), 0x88FFFFFF.toInt())
-        }
+        bubbleView?.background = bubbleBackground()
     }
 
     private fun registerScreenReceiver() {

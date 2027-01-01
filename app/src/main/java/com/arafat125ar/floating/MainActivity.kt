@@ -11,11 +11,13 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.graphics.Color
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.text.InputFilter
 import android.text.InputType
 import android.text.TextUtils
 import android.view.DragEvent
@@ -31,6 +33,7 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
@@ -386,6 +389,267 @@ class MainActivity : Activity() {
             }
         }
         addSpaced(appearanceCard, clearZoomOverrides, 8)
+
+        // Minimize-bubble appearance card.
+        val bubbleCard = card()
+        content.addView(bubbleCard)
+        cardTitle(bubbleCard, "Minimize bubble")
+        val bubbleCurrent = SettingsStore.bubbleAppearance(this)
+        bubbleCard.addView(
+            makeText(
+                "Window minimize korle je gol "F" bubble dekhay, tar size, opacity ar label " +
+                    "eikhane set korun. Save korle sathe sathe apply hobe. " +
+                    "Size ${SettingsStore.BUBBLE_SIZE_MIN}–${SettingsStore.BUBBLE_SIZE_MAX} dp, " +
+                    "opacity ${SettingsStore.BUBBLE_OPACITY_MIN}–${SettingsStore.BUBBLE_OPACITY_MAX}%.",
+                12f,
+                Palette.MUTED
+            ).apply { setLineSpacing(0f, 1.15f) }
+        )
+
+        val bubblePreviewBox = FrameLayout(this).apply {
+            background = roundedBg(Palette.SURFACE_2, 14f, Palette.STROKE, 1f)
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+        }
+        val bubblePreview = TextView(this).apply {
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setTypeface(typeface, Typeface.BOLD)
+            background = bubbleBackground()
+            elevation = dpF(5f)
+        }
+        bubblePreviewBox.addView(
+            bubblePreview,
+            FrameLayout.LayoutParams(
+                dp(bubbleCurrent.sizeDp),
+                dp(bubbleCurrent.sizeDp),
+                Gravity.CENTER
+            )
+        )
+        addSpaced(
+            bubbleCard,
+            bubblePreviewBox,
+            10,
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            dp(122)
+        )
+
+        val bubbleSizeInput = makeNumberInput(bubbleCurrent.sizeDp).apply {
+            filters = arrayOf(InputFilter.LengthFilter(2))
+        }
+        val bubbleSizeSeek = SeekBar(this).apply {
+            max = SettingsStore.BUBBLE_SIZE_MAX - SettingsStore.BUBBLE_SIZE_MIN
+            progress = bubbleCurrent.sizeDp - SettingsStore.BUBBLE_SIZE_MIN
+            contentDescription = "Bubble size"
+        }
+        val bubbleOpacityInput = makeNumberInput(bubbleCurrent.opacityPct).apply {
+            filters = arrayOf(InputFilter.LengthFilter(3))
+        }
+        val bubbleOpacitySeek = SeekBar(this).apply {
+            max = SettingsStore.BUBBLE_OPACITY_MAX - SettingsStore.BUBBLE_OPACITY_MIN
+            progress = bubbleCurrent.opacityPct - SettingsStore.BUBBLE_OPACITY_MIN
+            contentDescription = "Bubble opacity"
+        }
+        val bubbleLabelInput = EditText(this).apply {
+            setText(bubbleCurrent.label)
+            setTextColor(Palette.TEXT)
+            hint = SettingsStore.BUBBLE_LABEL_DEFAULT
+            setHintTextColor(Palette.MUTED)
+            textSize = 14f
+            setSingleLine(true)
+            filters = arrayOf(InputFilter.LengthFilter(SettingsStore.BUBBLE_LABEL_MAX_CHARS))
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
+            background = roundedBg(Palette.SURFACE_2, 10f, Palette.STROKE, 1f)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+
+        fun bubbleSizeValue(): Int =
+            (bubbleSizeInput.text.toString().toIntOrNull() ?: bubbleCurrent.sizeDp)
+                .coerceIn(SettingsStore.BUBBLE_SIZE_MIN, SettingsStore.BUBBLE_SIZE_MAX)
+
+        fun bubbleOpacityValue(): Int =
+            (bubbleOpacityInput.text.toString().toIntOrNull() ?: bubbleCurrent.opacityPct)
+                .coerceIn(SettingsStore.BUBBLE_OPACITY_MIN, SettingsStore.BUBBLE_OPACITY_MAX)
+
+        fun bubbleLabelValue(): String =
+            bubbleLabelInput.text.toString().trim()
+                .ifEmpty { SettingsStore.BUBBLE_LABEL_DEFAULT }
+                .take(SettingsStore.BUBBLE_LABEL_MAX_CHARS)
+
+        fun refreshBubblePreview() {
+            val sizeDp = bubbleSizeValue()
+            val label = bubbleLabelValue()
+            val layout = bubblePreview.layoutParams as FrameLayout.LayoutParams
+            layout.width = dp(sizeDp)
+            layout.height = dp(sizeDp)
+            bubblePreview.layoutParams = layout
+            bubblePreview.text = label
+            bubblePreview.textSize = bubbleTextSizeSp(sizeDp, label)
+            bubblePreview.alpha = bubbleOpacityValue() / 100f
+            bubblePreview.background = bubbleBackground()
+        }
+
+        fun syncBubbleControls(sizeDp: Int, opacityPct: Int, label: String) {
+            bubbleSizeInput.setText(sizeDp.toString())
+            bubbleSizeSeek.progress = sizeDp - SettingsStore.BUBBLE_SIZE_MIN
+            bubbleOpacityInput.setText(opacityPct.toString())
+            bubbleOpacitySeek.progress = opacityPct - SettingsStore.BUBBLE_OPACITY_MIN
+            bubbleLabelInput.setText(label)
+            refreshBubblePreview()
+        }
+
+        bubbleSizeSeek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (!fromUser) return
+                bubbleSizeInput.setText((SettingsStore.BUBBLE_SIZE_MIN + progress).toString())
+                refreshBubblePreview()
+            }
+
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                refreshBubblePreview()
+            }
+        })
+        bubbleOpacitySeek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (!fromUser) return
+                bubbleOpacityInput.setText((SettingsStore.BUBBLE_OPACITY_MIN + progress).toString())
+                refreshBubblePreview()
+            }
+
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                refreshBubblePreview()
+            }
+        })
+
+        val bubbleSizeRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        bubbleSizeRow.addView(
+            makeText("Size", 12f, Palette.MUTED, bold = true),
+            LinearLayout.LayoutParams(dp(58), LinearLayout.LayoutParams.WRAP_CONTENT)
+        )
+        bubbleSizeRow.addView(
+            bubbleSizeInput,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        bubbleSizeRow.addView(
+            makeText("dp", 12f, Palette.MUTED, bold = true),
+            LinearLayout.LayoutParams(dp(28), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                leftMargin = dp(8)
+            }
+        )
+        bubbleSizeInput.setOnFocusChangeListener { _, hasFocus ->
+            if (!hasFocus) {
+                val value = bubbleSizeValue()
+                bubbleSizeInput.setText(value.toString())
+                bubbleSizeSeek.progress = value - SettingsStore.BUBBLE_SIZE_MIN
+                refreshBubblePreview()
+            }
+        }
+        addSpaced(bubbleCard, bubbleSizeRow, 12)
+        addSpaced(bubbleCard, bubbleSizeSeek, 0)
+
+        val bubbleOpacityRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        bubbleOpacityRow.addView(
+            makeText("Opacity", 12f, Palette.MUTED, bold = true),
+            LinearLayout.LayoutParams(dp(70), LinearLayout.LayoutParams.WRAP_CONTENT)
+        )
+        bubbleOpacityRow.addView(
+            bubbleOpacityInput,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        bubbleOpacityRow.addView(
+            makeText("%", 12f, Palette.MUTED, bold = true),
+            LinearLayout.LayoutParams(dp(28), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                leftMargin = dp(8)
+            }
+        )
+        bubbleOpacityInput.setOnFocusChangeListener { _, hasFocus ->
+            if (!hasFocus) {
+                val value = bubbleOpacityValue()
+                bubbleOpacityInput.setText(value.toString())
+                bubbleOpacitySeek.progress = value - SettingsStore.BUBBLE_OPACITY_MIN
+                refreshBubblePreview()
+            }
+        }
+        addSpaced(bubbleCard, bubbleOpacityRow, 10)
+        addSpaced(bubbleCard, bubbleOpacitySeek, 0)
+
+        val bubbleLabelRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        bubbleLabelRow.addView(
+            makeText("Label", 12f, Palette.MUTED, bold = true),
+            LinearLayout.LayoutParams(dp(58), LinearLayout.LayoutParams.WRAP_CONTENT)
+        )
+        bubbleLabelRow.addView(
+            bubbleLabelInput,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        addSpaced(bubbleCard, bubbleLabelRow, 10)
+        bubbleLabelInput.setOnFocusChangeListener { _, hasFocus ->
+            if (!hasFocus) refreshBubblePreview()
+        }
+        bubbleLabelInput.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                refreshBubblePreview()
+            }
+            override fun afterTextChanged(s: android.text.Editable?) {}
+        })
+
+        val bubbleButtons = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        val saveBubble = primaryButton("Save bubble").apply {
+            setOnClickListener {
+                val size = bubbleSizeValue()
+                val opacity = bubbleOpacityValue()
+                val label = bubbleLabelValue()
+                val saved = SettingsStore.BubbleAppearance(size, opacity, label).normalized()
+                SettingsStore.setBubbleAppearance(this@MainActivity, saved)
+                syncBubbleControls(saved.sizeDp, saved.opacityPct, saved.label)
+                FloatingController.refreshRunning(this@MainActivity)
+                toast("Bubble: ${saved.sizeDp} dp, ${saved.opacityPct}%, "${saved.label}"")
+            }
+        }
+        val resetBubble = secondaryButton("Reset bubble").apply {
+            setOnClickListener {
+                SettingsStore.resetBubbleAppearance(this@MainActivity)
+                val fresh = SettingsStore.bubbleAppearance(this@MainActivity)
+                syncBubbleControls(fresh.sizeDp, fresh.opacityPct, fresh.label)
+                FloatingController.refreshRunning(this@MainActivity)
+                toast("Bubble default e reset — ${fresh.sizeDp} dp, ${fresh.opacityPct}%")
+            }
+        }
+        bubbleButtons.addView(
+            saveBubble,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                setMargins(0, 0, dp(4), 0)
+            }
+        )
+        bubbleButtons.addView(
+            resetBubble,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                setMargins(dp(4), 0, 0, 0)
+            }
+        )
+        addSpaced(bubbleCard, bubbleButtons, 12)
+        bubbleCard.addView(
+            makeText(
+                "Preview upore; Save na kora porjonto asol bubble bad jabe na. " +
+                    "Label 2 character porjonto (khali hole F).",
+                11f,
+                Palette.MUTED
+            ).apply { setLineSpacing(0f, 1.15f) }
+        )
+        refreshBubblePreview()
 
         // YouTube.com default video settings card.
         val ytCard = card()
