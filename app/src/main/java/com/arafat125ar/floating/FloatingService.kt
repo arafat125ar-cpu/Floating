@@ -1975,7 +1975,11 @@ class FloatingService : Service() {
         fullscreenDragHandle?.visibility = if (showFullscreenWindowControls) View.VISIBLE else View.GONE
         fullscreenResizeHandle?.visibility = if (showFullscreenWindowControls) View.VISIBLE else View.GONE
         toolbarRow?.visibility = if (browserMode && !browserFullscreenMode) View.VISIBLE else View.GONE
-        browserFullscreenBar?.visibility = if (immersive) View.VISIBLE else View.GONE
+        // Only one fullscreen control section may be visible. While video fullscreen is active,
+        // its Exit/minimize section owns the screen; the tab fullscreen (×/—/Exit) bar returns
+        // as soon as video fullscreen ends. Both groups keep their own drag behavior/position.
+        browserFullscreenBar?.visibility =
+            if (immersive && !videoFullscreen) View.VISIBLE else View.GONE
         updateTabStripVisibility()
         refreshTextPanelVisibility()
     }
