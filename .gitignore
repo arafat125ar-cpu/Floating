@@ -10,3 +10,7 @@ captures/
 *.apk
 *.aab
 .DS_Store
+signing/*.keystore
+signing/*.jks
+signing/signing.properties
+keystore.properties

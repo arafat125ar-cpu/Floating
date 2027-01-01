@@ -28,37 +28,57 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Ensure release signing key exists (bootstrap once in CI)
+      - name: Prepare release signing from GitHub Secrets
         shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          if [ ! -f signing/release.keystore ]; then
-            echo "No keystore yet — generating one in CI and committing it (as requested)."
-            mkdir -p signing
-            prop() { grep -E "^$1=" signing/signing.properties | head -1 | cut -d= -f2-; }
-            STORE_FILE="$(prop storeFile)"
-            STORE_PASS="$(prop storePassword)"
-            KEY_ALIAS="$(prop keyAlias)"
-            KEY_PASS="$(prop keyPassword)"
-            keytool -genkeypair \
-              -keystore "$STORE_FILE" \
-              -storetype PKCS12 \
-              -alias "$KEY_ALIAS" \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -storepass "$STORE_PASS" \
-              -keypass "$KEY_PASS" \
-              -dname "CN=Floating, OU=Personal, O=Floating, L=Dhaka, C=BD"
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add "$STORE_FILE" signing/signing.properties
-            git commit -m "chore: bootstrap release signing key in CI [skip ci]"
-            git push origin "HEAD:${GITHUB_REF_NAME}"
-          else
-            echo "Reusing committed signing/release.keystore"
+          export LC_ALL=C
+
+          if [ -z "${KEYSTORE_BASE64:-}" ] || [ -z "${KEY_PASSWORD:-}" ]; then
+            echo "::error::Missing signing secrets. Required: KEYSTORE_BASE64 and KEY_PASSWORD."
+            exit 1
           fi
-          ls -l signing
+
+          umask 077
+          KEYSTORE_FILE="$RUNNER_TEMP/release.keystore"
+          mkdir -p "$(dirname "$KEYSTORE_FILE")" signing
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_FILE"
+          if [ ! -s "$KEYSTORE_FILE" ]; then
+            echo "::error::Decoded KEYSTORE_BASE64 produced an empty keystore."
+            exit 1
+          fi
+
+          if ! KEYTOOL_LIST="$(keytool -list -v -keystore "$KEYSTORE_FILE" -storepass "$KEY_PASSWORD")"; then
+            echo "::error::Could not read KEYSTORE_BASE64 with KEY_PASSWORD (invalid keystore or wrong password)."
+            exit 1
+          fi
+          ALIASES=()
+          while IFS= read -r alias; do
+            ALIASES+=("$alias")
+          done < <(printf '%s\n' "$KEYTOOL_LIST" | sed -n 's/^Alias name: //p')
+
+          if [ "${#ALIASES[@]}" -eq 0 ]; then
+            echo "::error::No key alias found in KEYSTORE_BASE64."
+            exit 1
+          fi
+          if [ "${#ALIASES[@]}" -ne 1 ]; then
+            echo "::error::Expected exactly one key alias in KEYSTORE_BASE64, found ${#ALIASES[@]}: ${ALIASES[*]}"
+            exit 1
+          fi
+
+          KEY_ALIAS="${ALIASES[0]}"
+          printf 'Release key alias: %s\n' "$KEY_ALIAS"
+
+          cat > signing/signing.properties <<EOF
+          storeFile=$KEYSTORE_FILE
+          storePassword=$KEY_PASSWORD
+          keyAlias=$KEY_ALIAS
+          keyPassword=$KEY_PASSWORD
+          EOF
+          chmod 600 "$KEYSTORE_FILE" signing/signing.properties
 
       - name: Install Android 16 platform and build-tools
         shell: bash
@@ -139,6 +159,8 @@ jobs:
           - Workflow run: https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID
 
           Verification: the CI build and APK signature check passed. The APK was NOT installed or tested on a device by CI — please test it on the phone.
+
+          Signing: this build uses the new release signing key stored in GitHub Actions secrets. The old key is retired/compromised. Existing users must uninstall the old app before installing this build (signature change; app data will be lost).
           EOF
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release delete "$TAG" --yes --cleanup-tag
@@ -147,3 +169,9 @@ jobs:
             --title "Floating $VERSION (build $GITHUB_RUN_NUMBER)" \
             --notes-file release-notes.md \
             --latest
+
+      - name: Clean up signing material
+        if: always()
+        shell: bash
+        run: |
+          rm -f "$RUNNER_TEMP/release.keystore" signing/signing.properties

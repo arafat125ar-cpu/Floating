@@ -18,6 +18,7 @@ A lightweight personal floating browser for Android, built in native Kotlin with
 - **Build 54 (revert to pre-fullscreen):** Returns to the Build 47 native video-fullscreen behaviour: per-site tuning shows only **ON/OFF, Floor and Hold** (defaults 420 / 450, YouTube fixed 420 / 450) with no Fullscreen % control, no fullscreen scale/injection code and no fullscreen diagnostics badge. A one-time migration removes the old per-site `fullScale` JSON field (and old fullscreen diagnostic log) while preserving each site's `enabled`, `minH`, `holdH` and `minW` values.
 - **Build 55 (single fullscreen control section):** When the tab-level **Full** mode is active and a video then enters native fullscreen, the video's **Exit fullscreen / minimize** section is shown while the tab-level ×/—/Exit bar is hidden, so the two sections no longer overlap. Ending video fullscreen restores the tab-level fullscreen bar. Each section keeps its own position and long-press drag behavior.
 - **Build 56 (minimize bubble appearance):** New **Minimize bubble** card in App Settings controls the round F bubble shown after minimizing: **size** (40–96 dp, slider + number input), **opacity** (30–100%, slider + number input) and a **label** (up to 2 characters, default F), with a live preview and Reset. Saved values apply immediately to a visible bubble, and its saved screen position is preserved after resizing.
+- **Build 58 (new release signing key):** New release signing key stored in GitHub Actions secrets. The old committed key is retired/compromised. Existing users must uninstall the old app before installing this build (signature change; app data will be lost).
 
 ## Download / install
 
@@ -106,11 +107,13 @@ It resumes when returning to Browser/Translate in the visible window with the sc
 - Disk cache is checked and cleared if WebView data exceeds 80 MB; **Clear cache (login thakbe)** clears all open WebView caches, CacheStorage/service-worker caches and Chromium cache files without clearing cookies/localStorage logins, so logins stay.
 - **Real limits:** Chromium's WebView renderer memory is managed by the OS/Chromium, not by this app. A long video page can still grow its renderer heap over time; the app can cap tab count, trim cache, handle renderer crashes, and let Chromium reclaim memory, but Android does not let an app set a hard memory ceiling on a WebView renderer. Closing tabs or turning the floating window OFF/ON is the reliable reset.
 
-## Signing (as requested)
+## Signing
 
-This public repo intentionally stores its release signing key and passwords inside the repo. `.github/workflows/android.yml` generates `signing/release.keystore` once in CI with `keytool` (using `signing/signing.properties`), commits it back with `[skip ci]`, and every later release reuses it. `versionCode` = GitHub Actions `run_number`, so every published release increases it and installs over older versions without data loss.
+Release builds are signed with a private key stored only in GitHub Actions repository secrets (`KEYSTORE_BASE64` and `KEY_PASSWORD`). The workflow decodes the keystore into the runner's temporary directory, derives the key alias with `keytool`, generates `signing/signing.properties` only for that build, and deletes both temporary files in an `if: always()` cleanup step. The keystore and `signing/signing.properties` are not committed to the repository.
 
-**Risk:** anyone can read the key and sign an APK that looks like this app. This is a deliberate personal-sideload trade-off. Details: `signing/README.md`.
+**Signing key change (Build 58 / 0.3.0-site.23 onward):** a new signing key is in use. The old committed key is retired/compromised. Because Android requires updates to be signed with the same key, existing users must uninstall the old app before installing this build; app data will be lost. `versionCode` = GitHub Actions `run_number`, so every published release increases it.
+
+The retired key remains in old git history because history was not rewritten automatically; purging that history is a separate follow-up. Do not reuse the old key for anything. Details: `signing/README.md`.
 
 ## Build pipeline
 
@@ -138,6 +141,6 @@ The unique icon lives at `assets/app_icon.png` (1024×1024). `tools/generate_ico
   - `FloatingController.kt` — single source of truth for state, start/stop, tile refresh, live settings refresh
   - `FloatingTileService.kt` — Quick Settings tile
   - `SettingsStore.kt`, `OverlayGeometry.kt`, `CrashLogger.kt`, `FloatingApp.kt`, `Ui.kt`
-- `.github/workflows/android.yml` — CI build, signing bootstrap, GitHub Release
-- `signing/` — committed public signing setup (generated keystore appears after first CI run)
+- `.github/workflows/android.yml` — CI build, secret-based release signing, GitHub Release
+- `signing/` — signing documentation only; keystore and `signing.properties` are generated at build time from GitHub Actions secrets and cleaned up afterwards
 - `assets/app_icon.png`, `tools/generate_icon.py` — icon source/output
