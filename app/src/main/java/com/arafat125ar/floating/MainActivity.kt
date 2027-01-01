@@ -397,7 +397,7 @@ class MainActivity : Activity() {
         val bubbleCurrent = SettingsStore.bubbleAppearance(this)
         bubbleCard.addView(
             makeText(
-                "Window minimize korle je gol "F" bubble dekhay, tar size, opacity ar label " +
+                "Window minimize korle je gol \"F\" bubble dekhay, tar size, opacity ar label " +
                     "eikhane set korun. Save korle sathe sathe apply hobe. " +
                     "Size ${SettingsStore.BUBBLE_SIZE_MIN}–${SettingsStore.BUBBLE_SIZE_MAX} dp, " +
                     "opacity ${SettingsStore.BUBBLE_OPACITY_MIN}–${SettingsStore.BUBBLE_OPACITY_MAX}%.",
@@ -616,7 +616,7 @@ class MainActivity : Activity() {
                 SettingsStore.setBubbleAppearance(this@MainActivity, saved)
                 syncBubbleControls(saved.sizeDp, saved.opacityPct, saved.label)
                 FloatingController.refreshRunning(this@MainActivity)
-                toast("Bubble: ${saved.sizeDp} dp, ${saved.opacityPct}%, "${saved.label}"")
+                toast("Bubble: ${saved.sizeDp} dp, ${saved.opacityPct}%, label ${saved.label}")
             }
         }
         val resetBubble = secondaryButton("Reset bubble").apply {
